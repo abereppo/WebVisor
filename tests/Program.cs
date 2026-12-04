@@ -137,6 +137,7 @@ internal static partial class Program
             Find<ComboBox>(window, x => AutomationProperties.GetName(x) == "Tamanho do texto").SelectedItem = "115%";
             Pump();
             Find<ComboBox>(window, x => AutomationProperties.GetName(x) == "Reduzir movimento").SelectedItem = "Reduzir";
+            Pump();
             Capture(window, args, "acessibilidade");
             Click(window, "Permissões");
             Capture(window, args, "permissoes");
