@@ -133,7 +133,6 @@ internal static partial class Program
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             WaitFor(() => tree.IsVisible && Math.Abs(graphic.ActualWidth - expandedWidth) < 1);
             Require(branch.IsExpanded, "Fechar e reabrir preservam a expansão");
-            Console.WriteLine("PASS MODO-PAINEL");
             ChooseView(window, "Apenas árvore");
             Require(ReferenceEquals(Elements<TreeView>(window).Single(), tree) && branch.IsExpanded &&
                 tree.ActualWidth > 450 && !Elements<Canvas>(window).Any(c => AutomationProperties.GetName(c) == "Área de visualização") &&
@@ -152,7 +151,6 @@ internal static partial class Program
             ChooseView(window, "Teia");
             Require(ReferenceEquals(tree, Elements<TreeView>(window).Single()) && branch.IsExpanded &&
                 Elements<TextBlock>(window).Any(t => t.Text == folderTitle), "Voltar à Teia conserva a árvore e a pasta atual");
-            Console.WriteLine("PASS MODO-NAVEGACAO");
             Find<Button>(window, x => AutomationProperties.GetName(x) == "Subpasta")
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             WaitFor(() => Elements<Button>(window).Any(b => Equals(b.Content, "Subpasta\n↑ Voltar")));
@@ -175,6 +173,22 @@ internal static partial class Program
             var saved = store.Load();
             Require(saved.Theme == "Alto contraste" && saved.Motion == "Reduzir" &&
                 saved.TextScale == 1.15 && saved.Drives.SequenceEqual([root]), "Configurações persistidas");
+            Click(window, "←  Explorador");
+            Find<Button>(window, b => AutomationProperties.GetName(b) == "Recolher árvore")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Require(!tree.IsVisible, "Movimento reduzido recolhe o painel imediatamente");
+            Find<Button>(window, b => AutomationProperties.GetName(b) == "Mostrar árvore")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Require(tree.IsVisible, "Movimento reduzido reabre o painel imediatamente");
+            Console.WriteLine("PASS MODO-PAINEL");
+            ChooseView(window, "Apenas árvore", reducedMotion: true);
+            string deepFolder = Directory.CreateDirectory(Path.Combine(child, "Direta", "Profunda")).FullName;
+            File.WriteAllText(Path.Combine(deepFolder, "direto.txt"), "teste");
+            window.AuthorizeAndOpen(deepFolder);
+            WaitFor(() => Elements<TreeView>(window).Any(view => view.Items.OfType<TreeViewItem>().Any(item =>
+                Equals(item.Tag, deepFolder) && item.IsExpanded &&
+                item.Items.OfType<TreeViewItem>().Any(file => file.Header?.ToString()?.Contains("direto.txt") == true))));
+            Console.WriteLine("PASS MODO-NAVEGACAO");
             Console.WriteLine("PASS ALFA-06");
             return 0;
         }
@@ -188,11 +202,14 @@ internal static partial class Program
         }
     }
 
-    private static void ChooseView(Window window, string caption)
+    private static void ChooseView(Window window, string caption, bool reducedMotion = false)
     {
         Find<Button>(window, b => AutomationProperties.GetName(b).StartsWith("Visualização atual:"))
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var popup = Find<Popup>(window, candidate => candidate.IsOpen);
+        Require(popup.Placement == PlacementMode.Bottom &&
+            popup.PopupAnimation == (reducedMotion ? PopupAnimation.None : PopupAnimation.Slide),
+            "O seletor se abre para baixo e respeita a preferência de movimento");
         Require(Elements<Button>(popup.Child).Select(b => b.Content?.ToString()).SequenceEqual(["Teia", "Gráfico", "Apenas árvore"]),
             "O seletor oferece os três modos de visualização");
         Click(popup.Child, caption);
