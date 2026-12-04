@@ -2,6 +2,12 @@
 
 Gerenciador de armazenamento para Windows que mostra o que ocupa espaço, permite explorar pastas em uma interface interativa e revela a origem dos downloads quando disponível.
 
+## Prévia do redesenho
+
+A primeira etapa prepara a navegação na abertura. Cada sessão começa com uma tela que conta as pastas visitadas e os itens ignorados enquanto o WherePath lê o disco onde o Windows está instalado. Ao terminar, o explorador abre nesse disco com os totais disponíveis. Se uma pasta estiver inacessível, os dados disponíveis aparecem com aviso de leitura parcial. Se a raiz falhar, a tela oferece **Tentar novamente** e **Sair**.
+
+Os totais das pastas ficam em memória durante a sessão. Ao navegar sem filtros pelo disco já lido, o WherePath lista apenas o nível atual e recupera os totais dos descendentes. **Atualizar** descarta os totais guardados. Use **Cancelar** na tela inicial para sair durante a leitura. A seleção de outros discos e fontes permanece nas configurações.
+
 ## Alfa 0.2.0
 
 Execute o portátil para Windows x64 e escolha as fontes que o WherePath pode ler. O explorador oferece Teia, Colunas, Árvore e Mapa. A lista lateral mostra arquivos e os detalhes do item selecionado. URLs de origem e referência são lidas localmente de `Zone.Identifier`, quando disponíveis.
