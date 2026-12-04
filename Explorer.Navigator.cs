@@ -182,8 +182,9 @@ public sealed partial class Explorer
     {
         if (treeSlot is null) return;
         long version = storage.ReadVersion;
-        string? root = treeReadVersion == version && current is not null && treeRoot is not null && Storage.Within(current, treeRoot) &&
-            Storage.Allowed(treeRoot, preferences.Drives) ? treeRoot : current;
+        bool sameTree = treeReadVersion == version && folderTree is not null && current is not null && treeRoot is not null &&
+            Storage.Allowed(treeRoot, preferences.Drives) && FindBranch(folderTree.Items, current) is not null;
+        string? root = sameTree ? treeRoot : current;
         if (folderTree is null || root != treeRoot || treeReadVersion != version || treeFilter != filter ||
             !treeScopes.SequenceEqual(preferences.Drives))
         {
