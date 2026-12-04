@@ -129,9 +129,30 @@ internal static class NativeDirectory
     internal static string ExtendedPath(string path) =>
         path.StartsWith(@"\\?\") ? path : path.StartsWith(@"\\") ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
 
+    internal static string? NormalizedLocalPath(string path)
+    {
+        using var handle = CreateFile(ExtendedPath(path), 0, 7,
+            IntPtr.Zero, OpenExisting, BackupSemantics | OpenReparsePoint, IntPtr.Zero);
+        if (handle.IsInvalid) return null;
+
+        var buffer = new StringBuilder(260);
+        uint length = GetFinalPathNameByHandle(handle, buffer, (uint)buffer.Capacity, 0);
+        if (length >= buffer.Capacity && length <= 32768)
+        {
+            buffer.EnsureCapacity((int)length);
+            length = GetFinalPathNameByHandle(handle, buffer, (uint)buffer.Capacity, 0);
+        }
+        if (length < 7 || length >= buffer.Capacity) return null;
+        string result = buffer.ToString();
+        return result.StartsWith(@"\\?\", StringComparison.Ordinal) && result[5] == ':' ? result[4..] : null;
+    }
+
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFile(string name, int access, int sharing, IntPtr security,
         int disposition, int flags, IntPtr template);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode)]
+    private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder path, uint length, uint flags);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -31,6 +31,7 @@ public sealed partial class Explorer : Window
     private Grid? explorerBody;
     private Canvas? chartCanvas;
     private Border? chartHost;
+    private TextBlock? partialNotice;
     private bool windowClosed;
     private Entry? selected;
     private Origin? selectedOrigin;
@@ -156,6 +157,7 @@ public sealed partial class Explorer : Window
         explorerBody = null;
         chartCanvas = null;
         chartHost = null;
+        partialNotice = null;
         Palette();
         Background = background;
         var shell = new Grid();
@@ -316,7 +318,16 @@ public sealed partial class Explorer : Window
     {
         if (windowClosed || explorerBody is null || chartCanvas is null || settings is not null) return;
         Draw(chartCanvas);
+        RefreshPartialNotice();
         RefreshDetails();
+    }
+
+    private void RefreshPartialNotice()
+    {
+        if (partialNotice is null) return;
+        int skipped = snapshot?.Skipped ?? 0;
+        partialNotice.Visibility = !loading && skipped > 0 ? Visibility.Visible : Visibility.Collapsed;
+        partialNotice.Text = skipped == 1 ? "1 item ignorado. Tamanho parcial." : $"{skipped} itens ignorados. Tamanho parcial.";
     }
 
     private void RefreshDetails()
@@ -391,6 +402,10 @@ public sealed partial class Explorer : Window
         var heading = new StackPanel();
         heading.Children.Add(header);
         heading.Children.Add(CommandBar());
+        partialNotice = Label("", 13, muted);
+        partialNotice.Margin = new Thickness(0, 0, 0, 8);
+        heading.Children.Add(partialNotice);
+        RefreshPartialNotice();
         view.Children.Add(heading);
         var body = new Grid();
         body.ColumnDefinitions.Add(new ColumnDefinition());
@@ -453,7 +468,6 @@ public sealed partial class Explorer : Window
             AddButton(top, "Cancelar", () => { scan?.Cancel(); loading = false; readError = "Varredura cancelada. Resultados parciais."; UpdateExplorer(); });
         }
         else if (readError is not null) top.Children.Add(Label(readError, 13, muted));
-        else if (snapshot?.Skipped > 0) top.Children.Add(Label($"{snapshot.Skipped} itens ignorados. Tamanho parcial.", 13, muted));
         if (current is not null && !loading) AddButton(top, "Atualizar", () => { storage.Invalidate(); _ = Navigate(current); });
         if (selected is { Folder: false } file)
         {

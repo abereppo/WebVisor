@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using Microsoft.Win32.SafeHandles;
 using WherePath;
 
 internal static partial class Program
@@ -11,16 +14,14 @@ internal static partial class Program
         string source = Path.Combine(fixture, "Disco de teste");
         string branch = Directory.CreateDirectory(Path.Combine(source, "Projetos", "Fontes")).Parent!.FullName;
         File.WriteAllBytes(Path.Combine(branch, "Fontes", "exemplo.txt"), new byte[127]);
-        string junction = Path.Combine(source, "Atalho");
-        using (var mklink = Process.Start(new ProcessStartInfo("cmd.exe", "/d /c mklink /J Atalho Projetos")
+        string blocked = Directory.CreateDirectory(Path.Combine(source, "Sem leitura")).FullName;
+        File.WriteAllBytes(Path.Combine(blocked, "oculto.bin"), new byte[19]);
+        using (var exclusive = OpenExclusiveDirectory(blocked, 1, 0, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero))
         {
-            WorkingDirectory = source, UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true
-        })!)
-            Require(mklink.WaitForExit(5000) && mklink.ExitCode == 0, "Cria um redirecionamento na raiz de teste");
+            Require(!exclusive.IsInvalid, "Abre diretório de teste sem compartilhamento de leitura");
+            StartupNavigation(source, branch, args);
+        }
 
-        try { StartupNavigation(source, branch, args); }
-        finally { Directory.Delete(junction); }
         StartupRetry(fixture);
         StartupCancel(source);
         MeasureStartup(fixture);
@@ -31,46 +32,48 @@ internal static partial class Program
         Require(App.SystemVolumePath(@"Q:\Windows\System32") == @"Q:\", "Descobre a unidade pelo diretório do Windows");
         using var resume = new ManualResetEventSlim();
         var storage = new Storage();
-        var loading = new StartupWindow(source, (path, report, token) =>
+        var store = new PreferenceStore(Path.Combine(Path.GetDirectoryName(source)!, "startup-preferences.json"));
+        var preferences = new Preferences { Motion = "Reduzir", Details = false, Drives = [@"Z:\"], Unit = "B", Precision = 0 };
+        store.Save(preferences);
+        var loading = new StartupWindow(source, (path, report, token) => storage.WarmUp(path, value =>
         {
             Require(path == source, "Somente a raiz escolhida foi entregue ao motor");
-            report(new(1, 0));
-            resume.Wait(token);
-            return storage.WarmUp(path, report, token);
-        });
-        loading.Show();
+            report(value);
+            if (value.Visited == 1) resume.Wait(token);
+        }, token));
+        var application = Application.Current;
+        var opening = App.OpenExplorer(application, loading, storage, store, []);
         try
         {
-            WaitFor(() => Elements<TextBlock>(loading).Any(text => text.Text.StartsWith("Pastas visitadas: 1")));
-            Require(loading.IsVisible && !loading.Completion.IsCompleted && storage.DirectoriesRead == 0 &&
-                !Application.Current.Windows.OfType<Explorer>().Any(), "Carregamento visível antes da conclusão");
+            WaitFor(() => Elements<TextBlock>(loading).Any(text => text.Text == "Pastas visitadas: 1   ·   Itens ignorados: 0"));
+            Require(loading.IsVisible && application.MainWindow == loading && !opening.IsCompleted && storage.DirectoriesRead == 1 &&
+                !application.Windows.OfType<Explorer>().Any(), "Carregamento visível antes da conclusão");
             Console.WriteLine("PASS INIT-01");
             Console.WriteLine("PASS INIT-02");
             Capture(loading, args, "inicializacao");
             resume.Set();
-            WaitFor(() => loading.Completion.IsCompleted);
-            var startup = loading.Completion.Result!;
-            Require(storage.DirectoriesRead == 3 && startup is not null && startup.Path == source &&
-                startup.Snapshot.Folders.Single().Size == 127, "Raiz e totais prontos após uma única leitura");
+            WaitFor(() => opening.IsCompleted);
+            opening.GetAwaiter().GetResult();
+            var explorer = (Explorer)application.MainWindow;
+            WaitFor(() => Elements<TextBlock>(explorer).Any(text => text.Text == "Projetos\n127 B"));
 
-            var preferences = new Preferences { Motion = "Reduzir", Drives = [@"Z:\"] };
-            var explorer = new Explorer(storage, preferences, new(), startup, () => []);
-            explorer.Show();
-            try
-            {
-                Pump();
-                Require(Elements<TextBlock>(explorer).Any(text => text.Text == Path.GetFileName(source)) &&
-                    storage.DirectoriesRead == 3 && preferences.Drives.SequenceEqual([@"Z:\", source]),
-                    "Explorador abre na raiz medida e preserva permissões anteriores");
-                Console.WriteLine("PASS INIT-03");
-                Require(Elements<TextBlock>(explorer).Any(text => text.Text == "1 itens ignorados. Tamanho parcial.") &&
-                    startup!.Snapshot.Skipped == 1, "Redirecionamento ignorado e leitura parcial sinalizada");
-                Console.WriteLine("PASS INIT-05");
-            }
-            finally { explorer.Close(); }
+            Require(!loading.IsVisible && explorer.IsVisible && storage.DirectoriesRead == 4 &&
+                Elements<TextBlock>(explorer).Any(text => text.Text == Path.GetFileName(source)),
+                "Explorador abre na raiz medida com totais imediatos");
+            Console.WriteLine("PASS INIT-03");
+            Require(Elements<TextBlock>(explorer).Any(text => text.IsVisible && text.Text == "1 item ignorado. Tamanho parcial.") &&
+                loading.Completion.Result?.Snapshot.Skipped == 1 && !Elements<ListView>(explorer).Any(),
+                "Leitura parcial sinalizada com painel de detalhes oculto e pasta acessível visível");
+            Console.WriteLine("PASS INIT-05");
 
-            var visited = storage.Scan(branch, [source], default);
-            Require(storage.DirectoriesRead == 4 && visited.Folders.Single().Size == 127, "Reenumera somente o nível atual");
+            Find<Button>(explorer, button => AutomationProperties.GetName(button) == "Projetos")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(() => Elements<TextBlock>(explorer).Any(text => text.Text == "Fontes\n127 B"));
+            Require(storage.DirectoriesRead == 5, "O clique na teia reenumera somente o nível atual");
+            string alias = Path.Combine(source, "projetos");
+            var sameFolder = storage.Scan(alias, [source], default);
+            Require(storage.DirectoriesRead == 6 && sameFolder.Folders.Single().Size == 127,
+                "Um caminho com outra capitalização conserva os totais da pasta já medida");
             File.WriteAllBytes(Path.Combine(branch, "Fontes", "exemplo.txt"), new byte[171]);
             var filtered = storage.Scan(branch, [source], new("ausente"), null, default);
             Require(filtered.Folders.Single().Size == 0, "O filtro não recupera totais incompatíveis do índice inicial");
@@ -78,7 +81,11 @@ internal static partial class Program
             Require(storage.Scan(branch, [source], default).Folders.Single().Size == 171, "Atualizar descarta o índice inicial");
             Console.WriteLine("PASS INIT-04");
         }
-        finally { loading.Close(); }
+        finally
+        {
+            if (loading.IsVisible) loading.Close();
+            if (application.MainWindow is Explorer explorer) explorer.Close();
+        }
     }
 
     private static void StartupRetry(string fixture)
@@ -107,13 +114,13 @@ internal static partial class Program
         var storage = new Storage();
         try
         {
-            _ = storage.WarmUp(source, _ => cancelled.Cancel(), cancelled.Token);
+            _ = storage.WarmUp(source, progress => { if (progress.Visited == 4) cancelled.Cancel(); }, cancelled.Token);
             throw new InvalidOperationException("O índice cancelado foi publicado");
         }
         catch (OperationCanceledException) when (cancelled.IsCancellationRequested) { }
         long before = storage.DirectoriesRead;
         storage.Scan(source, [source], default);
-        Require(storage.DirectoriesRead - before == 3, "Nenhum total da leitura cancelada chega ao cache");
+        Require(storage.DirectoriesRead - before == 4, "Nenhum total da leitura cancelada chega ao cache");
 
         using var worker = new ManualResetEventSlim();
         var loading = new StartupWindow(source, (_, report, token) =>
@@ -135,6 +142,10 @@ internal static partial class Program
         }
         finally { if (loading.IsVisible) loading.Close(); }
     }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode)]
+    private static extern SafeFileHandle OpenExclusiveDirectory(string path, int access, int sharing, IntPtr security,
+        int disposition, int flags, IntPtr template);
 
     private static void MeasureStartup(string fixture)
     {
