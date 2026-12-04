@@ -51,7 +51,7 @@ public sealed partial class Explorer
         MenuAction(menu, "Atualizar leitura", () => { storage.Invalidate(); _ = Navigate(current); }, current is not null);
         MenuAction(menu, "Buscar pasta na árvore", FindFolder, current is not null);
         MenuAction(menu, "Expandir árvore…", ExpandOptions, !treeHidden || ViewMode == "Árvore");
-        MenuAction(menu, "Abrir pasta pai", Up, current is not null);
+        MenuAction(menu, "Abrir pasta pai", Up, current is not null && !AtNavigatorRoot(current));
         MenuAction(menu, "Mostrar painel de detalhes", () => Change(() => preferences.Details = !preferences.Details),
             check: preferences.Details);
         MenuAction(menu, "Colunas de metadados", () => Change(() => preferences.ShowMetadata = !preferences.ShowMetadata),
@@ -243,7 +243,7 @@ public sealed partial class Explorer
     {
         var (window, body) = Dialog("Ordenar e formatar");
         body.Children.Add(Label("Ordenar por", 14, foreground));
-        var sort = Choice("Ordenação", ["Métrica", "Nome", "Última alteração", "Último acesso", "Arquivos"], sortBy, _ => { });
+        var sort = Choice("Ordenação", ["Métrica", "Tamanho", "Nome", "Última alteração", "Último acesso", "Arquivos"], sortBy, _ => { });
         body.Children.Add(sort);
         var reverse = Check("Ordem crescente", reverseSort);
         body.Children.Add(reverse);

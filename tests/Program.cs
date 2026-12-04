@@ -75,6 +75,7 @@ internal static partial class Program
             Motor020(checks, path, root, download);
             WebDav020().GetAwaiter().GetResult();
             StartupChecks(checks, args);
+            NavigatorSources(checks);
 
             window = new Explorer(storage, prefs, store,
                 () => [new(root, 256L << 30, 18L << 30), new("Z:\\", 1000L << 30, 448L << 30)]);
@@ -99,7 +100,7 @@ internal static partial class Program
             WaitFor(() => Elements<Button>(window).Any(b => AutomationProperties.GetName(b) == "Subpasta"));
             string folderTitle = Path.GetFileName(path);
             Require(Elements<TextBlock>(window).Any(t => t.Text == folderTitle), "Título da pasta");
-            var list = Elements<ListBox>(window).Single();
+            var list = Elements<ListView>(window).Single();
             list.SelectedItem = list.Items.Cast<object>().Single(item => item.ToString()!.Contains("download.pdf"));
             Pump();
             WaitFor(() => Elements<Button>(window).Any(b => Equals(b.Content, "Página: example.org")));
@@ -119,20 +120,22 @@ internal static partial class Program
             Console.WriteLine("PASS MODO-MENU");
             Require(Elements<TextBlock>(window).Any(t => t.Text == folderTitle) &&
                 Elements<TextBlock>(window).Any(t => t.Text == "Espaço ocupado por pasta") &&
-                Elements<ListBox>(window).Single().Items.Count >= 2 &&
+                Elements<ListView>(window).Single().Items.Count >= 2 &&
                 Elements<Button>(window).Any(b => Equals(b.Content, "Página: example.org")), "Colunas mantêm pasta, lista e detalhes");
             Capture(window, args, "colunas");
             Console.WriteLine("PASS WP-20");
             var graphic = Find<Canvas>(window, c => AutomationProperties.GetName(c) == "Área de visualização");
+            var drawer = Find<Border>(window, border => AutomationProperties.GetName(border) == "Painel da árvore");
             double expandedWidth = graphic.ActualWidth;
             Find<Button>(window, b => AutomationProperties.GetName(b) == "Recolher árvore")
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Require(tree.IsVisible, "Painel permanece visível enquanto inicia o deslizamento");
-            WaitFor(() => graphic.ActualWidth > expandedWidth + 8 && graphic.ActualWidth < expandedWidth + 218);
+            Require(tree.IsVisible && DependencyPropertyHelper.GetValueSource(drawer, FrameworkElement.WidthProperty).IsAnimated,
+                "Painel começa a recolher com animação de largura");
             WaitFor(() => !tree.IsVisible && graphic.ActualWidth > expandedWidth + 200);
             Find<Button>(window, b => AutomationProperties.GetName(b) == "Mostrar árvore")
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            WaitFor(() => graphic.ActualWidth > expandedWidth + 8 && graphic.ActualWidth < expandedWidth + 218);
+            Require(DependencyPropertyHelper.GetValueSource(drawer, FrameworkElement.WidthProperty).IsAnimated,
+                "Painel começa a reabrir com animação de largura");
             WaitFor(() => tree.IsVisible && Math.Abs(graphic.ActualWidth - expandedWidth) < 1);
             Require(branch.IsExpanded, "Fechar e reabrir preservam a expansão");
             ChooseView(window, "Apenas árvore");
@@ -160,7 +163,7 @@ internal static partial class Program
             WaitFor(() => Elements<Button>(window).Any(b => Equals(b.Content, folderTitle + "\n↑ Voltar")));
             Console.WriteLine("PASS ALFA-04");
             Console.WriteLine("PASS ALFA-05");
-            Click(window, "Configurações");
+            ClickNamed(window, "Configurações");
             Click(window, "Alto contraste");
             Capture(window, args, "aparencia");
             Picker020(window, store, args);

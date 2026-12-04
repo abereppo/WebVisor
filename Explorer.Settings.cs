@@ -201,12 +201,12 @@ public sealed partial class Explorer
         dialog.ShowDialog();
     }
 
-    private void ApproveSource(string source)
+    private void ApproveSource(string source, bool invalidate = true)
     {
         if (!preferences.Sources.Any(path => Storage.SameTarget(path, source))) preferences.Sources.Add(source);
         if (!preferences.Drives.Any(path => Storage.SameTarget(path, source))) preferences.Drives.Add(source);
         preferences.Configured = true;
-        storage.Invalidate();
+        if (invalidate) storage.Invalidate();
         Save();
         Render();
     }

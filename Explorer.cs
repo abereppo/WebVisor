@@ -93,6 +93,7 @@ public sealed partial class Explorer : Window
         {
             windowClosed = true;
             drift.Stop();
+            StopGuideScroll();
             folderTreeRead?.Cancel();
             folderTreeRead?.Dispose();
             scan?.Cancel();
@@ -156,6 +157,9 @@ public sealed partial class Explorer : Window
         if (windowClosed) return;
         drift.Stop();
         floating.Clear();
+        StopGuideScroll();
+        folderGuide = null;
+        guideFolders = null;
         if (treeSlot is not null) treeSlot.Child = null;
         treeSlot = null;
         viewSelector = null;
@@ -256,6 +260,7 @@ public sealed partial class Explorer : Window
 
     private async Task Navigate(string? path)
     {
+        if (navigatorRoot is not null && (path is null || !Storage.Within(path, navigatorRoot))) navigatorRoot = null;
         scan?.Cancel();
         mapWork?.Cancel();
         current = path;
@@ -316,7 +321,7 @@ public sealed partial class Explorer : Window
 
     private void Up()
     {
-        if (current is not null) _ = Navigate(ParentOf(current));
+        if (current is not null && !AtNavigatorRoot(current)) _ = Navigate(ParentOf(current));
     }
 
     private string? ParentOf(string path)
@@ -330,6 +335,7 @@ public sealed partial class Explorer : Window
         if (windowClosed || explorerBody is null || settings is not null) return;
         if (!drawerMoving && chartCanvas is not null) Draw(chartCanvas);
         RefreshFolderTree();
+        RefreshFolderGuide();
         RefreshPartialNotice();
         RefreshDetails();
     }
@@ -393,7 +399,7 @@ public sealed partial class Explorer : Window
         if (current is not null)
         {
             var ancestors = new Stack<string>();
-            for (string? item = current; item is not null; item = ParentOf(item)) ancestors.Push(item);
+            for (string? item = current; item is not null; item = AtNavigatorRoot(item) ? null : ParentOf(item)) ancestors.Push(item);
             foreach (string item in ancestors)
             {
                 crumbs.Children.Add(Label("›", 13, muted));
@@ -489,6 +495,7 @@ public sealed partial class Explorer : Window
         if (selected is { Folder: false } file)
         {
             top.Children.Add(Label(file.Name, 15, foreground, true));
+            top.Children.Add(Label($"Tamanho: {FormatBytes(file.Size)}", 13, muted));
             top.Children.Add(Label("Origem do download", 14, muted, true));
             if (selectedOrigin is not Origin origin) top.Children.Add(Label("Lendo metadados…", 13, muted));
             else
@@ -671,7 +678,8 @@ public sealed partial class Explorer : Window
 
     private void DrawCenter(Canvas canvas)
     {
-        var center = Button(current is null ? "Este PC" : $"{CurrentName()}\n↑ Voltar", Up, true);
+        bool canGoUp = current is not null && !AtNavigatorRoot(current);
+        var center = Button(canGoUp ? $"{CurrentName()}\n↑ Voltar" : CurrentName(), Up, true);
         center.Width = center.Height = 112;
         center.Template = RoundedTemplate(56);
         center.ContentTemplate = CaptionTemplate(TextWrapping.Wrap);
@@ -680,7 +688,7 @@ public sealed partial class Explorer : Window
         center.BorderBrush = accent;
         center.BorderThickness = new Thickness(1.5);
         center.ToolTip = current;
-        center.IsEnabled = current is not null;
+        center.IsEnabled = canGoUp;
         double x = canvas.ActualWidth / 2, y = canvas.ActualHeight * .48;
         Put(canvas, center, x - 56, y - 56);
         if (fromNode is Point origin && CanMove)

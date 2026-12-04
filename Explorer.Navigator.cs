@@ -50,14 +50,9 @@ public sealed partial class Explorer
     private FrameworkElement ViewMenu()
     {
         string label = ViewMode switch { "Colunas" => "Gráfico", "Árvore" => "Apenas árvore", "Mapa" => "Mapa", _ => "Teia" };
-        var host = new StackPanel();
-        var menu = new Popup { AllowsTransparency = true, Placement = PlacementMode.Bottom, StaysOpen = false };
         string captionText = ViewMode == "Árvore" ? label : $"Visualização em {label.ToLowerInvariant()}";
-        var trigger = AddButton(host, $"{captionText}  ▾", () => menu.IsOpen = !menu.IsOpen);
-        viewSelector = trigger;
-        AutomationProperties.SetName(trigger, $"Visualização atual: {label}");
-        menu.PlacementTarget = trigger;
-        var choices = new StackPanel { Margin = new Thickness(4) };
+        var (host, menu, choices) = NavigatorDropdown($"{captionText}  ▾", $"Visualização atual: {label}");
+        viewSelector = (Button)host.Children[0];
         foreach (var (caption, mode) in new[] { ("Teia", "Teia"), ("Gráfico", "Colunas"), ("Apenas árvore", "Árvore") })
         {
             var option = AddButton(choices, caption, () =>
@@ -68,40 +63,34 @@ public sealed partial class Explorer
             }, ViewMode == mode);
             option.HorizontalContentAlignment = HorizontalAlignment.Left;
         }
-        menu.Child = new Border { Child = choices, MinWidth = 165, Background = panel,
-            BorderBrush = muted, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9) };
-        menu.PopupAnimation = CanMove ? PopupAnimation.Slide : PopupAnimation.None;
-        menu.Opened += (_, _) => { if (trigger.IsKeyboardFocused) ((Button)choices.Children[0]).Focus(); };
-        choices.PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key != Key.Escape) return;
-            menu.IsOpen = false;
-            trigger.Focus();
-            e.Handled = true;
-        };
-        host.Unloaded += (_, _) => menu.IsOpen = false;
-        host.Children.Add(menu);
         return host;
     }
 
     private Border TreeDrawer()
     {
         var pane = TreePane();
-        pane.Width = TreeWidth;
-        pane.HorizontalAlignment = HorizontalAlignment.Right;
-        return new Border { Background = panel, Width = treeHidden ? 0 : TreeWidth, Child = pane,
+        var strip = new DockPanel { Width = TreeWidth, HorizontalAlignment = HorizontalAlignment.Right };
+        if (ViewMode == "Teia")
+        {
+            folderGuide = CreateFolderGuide();
+            DockPanel.SetDock(folderGuide, Dock.Right);
+            strip.Children.Add(folderGuide);
+            RefreshFolderGuide();
+        }
+        strip.Children.Add(pane);
+        var drawer = new Border { Background = panel, Width = treeHidden ? 0 : TreeWidth, Child = strip,
             ClipToBounds = true, Visibility = treeHidden ? Visibility.Collapsed : Visibility.Visible };
+        AutomationProperties.SetName(drawer, "Painel da árvore");
+        return drawer;
     }
 
     private Border TreePane()
     {
         var layout = new DockPanel { Background = panel };
-        var heading = Label("Pastas", 15, foreground, true);
-        heading.Margin = new Thickness(14, 12, 8, 8);
-        DockPanel.SetDock(heading, Dock.Top);
-        layout.Children.Add(heading);
-        var footer = Button("Configurações", () => { mapWork?.Cancel(); settings = "Aparência"; Render(); });
-        footer.Margin = new Thickness(10, 8, 10, 10);
+        var toolbar = FolderToolbar();
+        DockPanel.SetDock(toolbar, Dock.Top);
+        layout.Children.Add(toolbar);
+        var footer = FolderFooter();
         DockPanel.SetDock(footer, Dock.Bottom);
         layout.Children.Add(footer);
         treeSlot = new Border { Margin = new Thickness(7, 0, 7, 0) };
@@ -122,6 +111,7 @@ public sealed partial class Explorer
     private void ToggleTree()
     {
         if (treeDrawer is not Border drawer) return;
+        StopGuideScroll();
         if (!treeHidden && folderTree?.IsKeyboardFocusWithin == true) treeToggle?.Focus();
         double start = drawer.Width;
         treeHidden = !treeHidden;
@@ -183,6 +173,7 @@ public sealed partial class Explorer
         if (treeSlot is null) return;
         long version = storage.ReadVersion;
         bool sameTree = treeReadVersion == version && folderTree is not null && current is not null && treeRoot is not null &&
+            (navigatorRoot is null || !Storage.SameTarget(current, navigatorRoot) || Storage.SameTarget(treeRoot, navigatorRoot)) &&
             Storage.Allowed(treeRoot, preferences.Drives) && FindBranch(folderTree.Items, current) is not null;
         string? root = sameTree ? treeRoot : current;
         if (folderTree is null || root != treeRoot || treeReadVersion != version || treeFilter != filter ||
@@ -200,6 +191,8 @@ public sealed partial class Explorer
             VirtualizingPanel.SetIsVirtualizing(folderTree, true);
             VirtualizingPanel.SetVirtualizationMode(folderTree, VirtualizationMode.Recycling);
             ScrollViewer.SetCanContentScroll(folderTree, true);
+            VirtualizingPanel.SetScrollUnit(folderTree, ScrollUnit.Pixel);
+            folderTree.PreviewMouseWheel += (_, _) => StopGuideScroll();
             folderTree.KeyDown += (_, e) =>
             {
                 if (e.Key != Key.Enter || folderTree.SelectedItem is not FolderBranch branch) return;
@@ -290,7 +283,7 @@ public sealed partial class Explorer
             void ExpandOnLoad(object sender, RoutedEventArgs args)
             {
                 item.Loaded -= ExpandOnLoad;
-                item.IsExpanded = true;
+                if (depth <= treeDepth) item.IsExpanded = true;
             }
             item.Loaded += ExpandOnLoad;
         }
