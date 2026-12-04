@@ -59,13 +59,19 @@ internal static partial class Program
             var largeView = WebProperty<StackPanel>(largeNode, "View");
             largeView.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
             var largeScale = WebProperty<ScaleTransform>(largeNode, "Scale");
+            var caption = WebProperty<TextBlock>(largeNode, "Caption");
             var line = WebProperty<Line>(largeNode, "Link");
             WaitFor(() => largeScale.ScaleX > 1.10 && smallView.Opacity < .40);
             Require(centerView.Opacity == 1 && line.StrokeThickness > 1 && line.Stroke == (Brush)WebField(window, "accent")!,
                 "O realce usa a cor do tema e mantém o centro visível");
+            Require(caption.Foreground == line.Stroke && Math.Abs(caption.TransformToVisual((Canvas)WebField(window, "webLayer")!)
+                    .Transform(new Point(10, 0)).X - caption.TransformToVisual((Canvas)WebField(window, "webLayer")!)
+                    .Transform(new Point(0, 0)).X - 10 * largeScale.ScaleX) < .01,
+                "A legenda usa o destaque do tema e cresce junto ao nó");
             Capture(window, args, "teia-realce");
             largeView.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
             WaitFor(() => smallView.Opacity > .99 && largeScale.ScaleX < 1.01);
+            Require(caption.Foreground == (Brush)WebField(window, "foreground")!, "A legenda volta à cor normal");
 
             int scans = (int)storage.DirectoriesRead;
             var from = WebProperty<Point>(largeNode, "Position");
@@ -137,6 +143,7 @@ internal static partial class Program
                 "O centro se move antes de revelar os filhos");
             WaitFor(() => WebField(window, "webFlight") is null && Elements<Button>(window).Any(b => Equals(b.Content, "Grande\n↑ Voltar")) &&
                 emerging.IsHitTestVisible && newDot.IsEnabled && emerging.Opacity > .99);
+            WaitFor(() => Elements<ListView>(window).Any(list => list.Items.Cast<object>().Any(item => item.ToString()!.Contains("Dentro"))));
             Click(window, "Grande\n↑ Voltar");
             WaitFor(() => Elements<Button>(window).Any(b => AutomationProperties.GetName(b) == "Grande"));
             Console.WriteLine("PASS TEIA-FOCO");

@@ -14,8 +14,8 @@ public sealed partial class Explorer
 {
     private const int WebLimit = 20;
     private const double WebCenterSize = 112;
-    private const double WebFocusSeconds = .34;
-    private const double WebRevealSeconds = .23;
+    private const double WebFocusSeconds = .28;
+    private const double WebRevealSeconds = .18;
     private readonly Stopwatch webClock = new();
     private readonly DispatcherTimer webTimer = new(DispatcherPriority.Render);
     private readonly Dictionary<string, WebNode> webNodes = new(StringComparer.Ordinal);
@@ -31,6 +31,9 @@ public sealed partial class Explorer
     private double webFlightStart;
     private double? webRevealReady;
     private double webLastFrame;
+    private TimeSpan? webLastRender;
+    private bool webRendering;
+    private bool webPanelsPending;
     private bool webColors;
     private bool webSizeVisible;
     private double webSize = 100;
@@ -176,7 +179,9 @@ public sealed partial class Explorer
         }
         var shift = new TranslateTransform();
         var scale = new ScaleTransform();
-        var view = new StackPanel { Width = 122, Background = Brushes.Transparent, RenderTransform = shift };
+        var transforms = new TransformGroup { Children = { scale, shift } };
+        var view = new StackPanel { Width = 122, Background = Brushes.Transparent, RenderTransform = transforms };
+        scale.CenterX = view.Width / 2;
         WebNode? node = null;
         var dot = Button("", () =>
         {
@@ -186,8 +191,6 @@ public sealed partial class Explorer
         });
         dot.HorizontalAlignment = HorizontalAlignment.Center;
         dot.Margin = new Thickness(0);
-        dot.RenderTransformOrigin = new Point(.5, .5);
-        dot.RenderTransform = scale;
         // The wrapper owns hover and capture, so a resting root can be dragged even when back is unavailable.
         var caption = Label("", 12, foreground);
         caption.TextAlignment = TextAlignment.Center;
@@ -296,6 +299,7 @@ public sealed partial class Explorer
     {
         if (node.Diameter == diameter) return;
         node.Diameter = diameter;
+        node.Scale.CenterY = diameter / 2;
         node.Dot.Width = node.Dot.Height = diameter;
         node.Dot.Template = RoundedTemplate(diameter / 2);
     }
@@ -325,7 +329,7 @@ public sealed partial class Explorer
         if (webFlight is WebVisit flight)
         {
             double progress = Math.Clamp((time - webFlightStart) / WebFocusSeconds, 0, 1);
-            double travel = SmoothStep(progress);
+            double travel = WebEaseOut(progress);
             var origin = new Point(flight.RelativePosition.X * layer.Width, flight.RelativePosition.Y * layer.Height);
             root.Position = origin + (root.Anchor - origin) * travel;
             rootScale = flight.Diameter / WebCenterSize * (1 - travel) + travel;
@@ -351,7 +355,7 @@ public sealed partial class Explorer
             double reveal = 1;
             if (node.RevealAt is double entry)
             {
-                reveal = SmoothStep(Math.Clamp((time - entry) / WebRevealSeconds, 0, 1));
+                reveal = WebEaseOut(Math.Clamp((time - entry) / WebRevealSeconds, 0, 1));
                 if (reveal >= 1) node.RevealAt = null;
                 else moving = true;
             }
@@ -376,6 +380,7 @@ public sealed partial class Explorer
                 System.Windows.Controls.Panel.SetZIndex(node.View, order);
                 System.Windows.Controls.Panel.SetZIndex(line, active ? -1 : -2);
                 line.Stroke = active ? accent : muted;
+                node.Caption.Foreground = active ? accent : foreground;
                 line.StrokeThickness = active ? 1.8 : 1;
             }
             line.Opacity = (active ? .94 : .40 * node.Visibility) * reveal;
@@ -383,7 +388,7 @@ public sealed partial class Explorer
         UpdateWebTimer(moving);
     }
 
-    private static double SmoothStep(double value) => value * value * (3 - 2 * value);
+    private static double WebEaseOut(double value) => 1 - (1 - value) * (1 - value) * (1 - value);
     private static double Settle(double current, double target, double amount) =>
         Math.Abs(current - target) < .005 ? target : current + (target - current) * amount;
     private static Vector Settle(Vector current, Vector target, double amount) =>
@@ -403,19 +408,60 @@ public sealed partial class Explorer
         bool busy = moving || webGrab?.Dragging == true || webFlight is not null;
         if (!IsActive || WindowState == WindowState.Minimized || !CanMove || !(busy || preferences.Float && webNodes.Count > 0))
         {
+            StopWebRendering();
             webTimer.Stop();
             webClock.Stop();
             return;
         }
-        var interval = TimeSpan.FromMilliseconds(busy ? 16 : 33);
-        if (webTimer.Interval != interval) webTimer.Interval = interval;
         webClock.Start();
-        webTimer.Start();
+        if (busy)
+        {
+            webTimer.Stop();
+            if (webRendering) return;
+            webRendering = true;
+            CompositionTarget.Rendering += RenderWebFrame;
+        }
+        else
+        {
+            StopWebRendering();
+            webTimer.Interval = TimeSpan.FromMilliseconds(33);
+            webTimer.Start();
+        }
+    }
+
+    private bool WebIsEntering => webFlight is not null || webNodes.Values.Any(node => node.RevealAt is not null);
+
+    private void RenderWebFrame(object? sender, EventArgs e)
+    {
+        if (e is RenderingEventArgs frame)
+        {
+            if (webLastRender == frame.RenderingTime) return;
+            webLastRender = frame.RenderingTime;
+        }
+        TickWeb();
+        if (!webPanelsPending || WebIsEntering) return;
+        webPanelsPending = false;
+        var viewport = webViewport;
+        var completedSnapshot = snapshot;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (ReferenceEquals(webViewport, viewport) && ReferenceEquals(snapshot, completedSnapshot) && !WebIsEntering)
+                RefreshExplorerPanels();
+        }, DispatcherPriority.Background);
+    }
+
+    private void StopWebRendering()
+    {
+        if (!webRendering) return;
+        CompositionTarget.Rendering -= RenderWebFrame;
+        webRendering = false;
+        webLastRender = null;
     }
 
     private void PauseWeb()
     {
         ReleaseWebGrab();
+        StopWebRendering();
         webTimer.Stop();
         webClock.Stop();
     }
@@ -428,6 +474,7 @@ public sealed partial class Explorer
         webRoot = webHover = null;
         webCaption = null;
         webFlight = null;
+        webPanelsPending = false;
         webRevealReady = null;
         webNodes.Clear();
         webClock.Reset();

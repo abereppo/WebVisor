@@ -332,6 +332,18 @@ public sealed partial class Explorer : Window
     {
         if (windowClosed || explorerBody is null || settings is not null) return;
         if (!drawerMoving && chartCanvas is not null) Draw(chartCanvas);
+        if (ViewMode == "Teia" && WebIsEntering)
+        {
+            // The side panels can consume the latest snapshot together after the visual transition.
+            webPanelsPending = true;
+            return;
+        }
+        RefreshExplorerPanels();
+    }
+
+    private void RefreshExplorerPanels()
+    {
+        webPanelsPending = false;
         RefreshFolderTree();
         RefreshFolderGuide();
         RefreshPartialNotice();
