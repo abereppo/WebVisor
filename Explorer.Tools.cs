@@ -39,6 +39,7 @@ public sealed partial class Explorer
 
     private static void ShowMenu(Button target, ContextMenu menu)
     {
+        target.ContextMenu = menu;
         menu.PlacementTarget = target;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
         menu.IsOpen = true;
@@ -49,13 +50,14 @@ public sealed partial class Explorer
         var menu = new ContextMenu();
         MenuAction(menu, "Atualizar leitura", () => { storage.Invalidate(); _ = Navigate(current); }, current is not null);
         MenuAction(menu, "Buscar pasta na árvore", FindFolder, current is not null);
-        MenuAction(menu, "Expandir árvore…", ExpandOptions, ViewMode == "Árvore");
+        MenuAction(menu, "Expandir árvore…", ExpandOptions, !treeHidden || ViewMode == "Árvore");
         MenuAction(menu, "Abrir pasta pai", Up, current is not null);
         MenuAction(menu, "Mostrar painel de detalhes", () => Change(() => preferences.Details = !preferences.Details),
             check: preferences.Details);
         MenuAction(menu, "Colunas de metadados", () => Change(() => preferences.ShowMetadata = !preferences.ShowMetadata),
             check: preferences.ShowMetadata);
         MenuAction(menu, "Ordenar e formatar", ViewOptions);
+        MenuAction(menu, "Mapa de armazenamento", () => SetMode("Mapa"));
         MenuAction(menu, "Opções do treemap", MapOptions);
         MenuAction(menu, "Abrir localização no Explorador", () => Reveal(current!), current is not null && !RemoteSources.IsVirtual(current));
         MenuAction(menu, "Nova pasta", NewFolder, current is not null && !RemoteSources.IsVirtual(current));
@@ -276,7 +278,7 @@ public sealed partial class Explorer
                 return;
             treeDepth = depth.SelectedIndex == 4 ? int.MaxValue : Math.Max(0, depth.SelectedIndex);
             window.Close();
-            Render();
+            if (folderTree is not null) ApplyFolderTreeDepth(folderTree.Items);
         }, true);
         window.ShowDialog();
     }

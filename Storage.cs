@@ -92,6 +92,7 @@ public sealed class Storage
     private StartupIndex? startupIndex;
     private long generation;
     private long directoriesRead;
+    internal long ReadVersion => Interlocked.Read(ref generation);
     public long DirectoriesRead => Interlocked.Read(ref directoriesRead);
     public RemoteSources Remote { get; } = new();
 
