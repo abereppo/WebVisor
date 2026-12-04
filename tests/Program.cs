@@ -128,9 +128,11 @@ internal static partial class Program
             Find<Button>(window, b => AutomationProperties.GetName(b) == "Recolher árvore")
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Require(tree.IsVisible, "Painel permanece visível enquanto inicia o deslizamento");
+            WaitFor(() => graphic.ActualWidth > expandedWidth + 8 && graphic.ActualWidth < expandedWidth + 218);
             WaitFor(() => !tree.IsVisible && graphic.ActualWidth > expandedWidth + 200);
             Find<Button>(window, b => AutomationProperties.GetName(b) == "Mostrar árvore")
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(() => graphic.ActualWidth > expandedWidth + 8 && graphic.ActualWidth < expandedWidth + 218);
             WaitFor(() => tree.IsVisible && Math.Abs(graphic.ActualWidth - expandedWidth) < 1);
             Require(branch.IsExpanded, "Fechar e reabrir preservam a expansão");
             ChooseView(window, "Apenas árvore");
@@ -186,7 +188,7 @@ internal static partial class Program
             File.WriteAllText(Path.Combine(deepFolder, "direto.txt"), "teste");
             window.AuthorizeAndOpen(deepFolder);
             WaitFor(() => Elements<TreeView>(window).Any(view => view.Items.OfType<TreeViewItem>().Any(item =>
-                Equals(item.Tag, deepFolder) && item.IsExpanded &&
+                Equals(item.Tag, deepFolder) && item.IsSelected && item.IsExpanded &&
                 item.Items.OfType<TreeViewItem>().Any(file => file.Header?.ToString()?.Contains("direto.txt") == true))));
             Console.WriteLine("PASS MODO-NAVEGACAO");
             Console.WriteLine("PASS ALFA-06");
