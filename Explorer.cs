@@ -22,9 +22,6 @@ public sealed partial class Explorer : Window
     private readonly PreferenceStore store;
     private IReadOnlyList<Volume> knownDrives = [];
     private IReadOnlyList<Volume> portableDevices = [];
-    private readonly DispatcherTimer drift = new() { Interval = TimeSpan.FromMilliseconds(50) };
-    private readonly List<(TranslateTransform Offset, Line Line, Point Anchor)> floating = [];
-    private readonly Stopwatch motion = new();
     private CancellationTokenSource? scan;
     private Snapshot? snapshot;
     private ScanFilter filter = new();
@@ -42,7 +39,6 @@ public sealed partial class Explorer : Window
     private readonly SemaphoreSlim ownerReads = new(3);
     private bool loading;
     private bool animateNext;
-    private Point? fromNode;
     private Brush background = Brushes.Black, panel = Brushes.Black, surface = Brushes.Black;
     private Brush foreground = Brushes.White, muted = Brushes.LightGray, accent = Brushes.DodgerBlue;
     private Brush comfortable = Brushes.DodgerBlue, low = Brushes.Gold, critical = Brushes.IndianRed;
@@ -86,13 +82,14 @@ public sealed partial class Explorer : Window
             if (path is not null) AuthorizeAndOpen(path);
             e.Handled = true;
         };
-        drift.Tick += (_, _) => MoveNodes();
-        Activated += (_, _) => UpdateMotion();
-        Deactivated += (_, _) => drift.Stop();
+        webTimer.Tick += (_, _) => TickWeb();
+        Activated += (_, _) => UpdateWebTimer();
+        Deactivated += (_, _) => PauseWeb();
+        StateChanged += (_, _) => UpdateWebTimer();
         Closed += (_, _) =>
         {
             windowClosed = true;
-            drift.Stop();
+            ClearWeb();
             StopGuideScroll();
             folderTreeRead?.Cancel();
             folderTreeRead?.Dispose();
@@ -155,8 +152,8 @@ public sealed partial class Explorer : Window
     private void Render()
     {
         if (windowClosed) return;
-        drift.Stop();
-        floating.Clear();
+        ClearWeb();
+        webSizeControl = null;
         StopGuideScroll();
         folderGuide = null;
         guideFolders = null;
@@ -260,6 +257,7 @@ public sealed partial class Explorer : Window
 
     private async Task Navigate(string? path)
     {
+        if (webVisit is not null && webVisit.Target != path) webVisit = null;
         if (navigatorRoot is not null && (path is null || !Storage.Within(path, navigatorRoot))) navigatorRoot = null;
         scan?.Cancel();
         mapWork?.Cancel();
@@ -413,7 +411,15 @@ public sealed partial class Explorer : Window
         title.Children.Add(Label(CurrentName(), 30, foreground, true));
         header.Children.Add(title);
         var heading = new StackPanel();
-        heading.Children.Add(modes);
+        var viewBar = new DockPanel();
+        if (ViewMode == "Teia")
+        {
+            var actions = WebActions();
+            DockPanel.SetDock(actions, Dock.Right);
+            viewBar.Children.Add(actions);
+        }
+        viewBar.Children.Add(modes);
+        heading.Children.Add(viewBar);
         heading.Children.Add(header);
         heading.Children.Add(CommandBar());
         partialNotice = Label("", 13, muted);
@@ -444,8 +450,11 @@ public sealed partial class Explorer : Window
 
         var canvas = new Canvas { ClipToBounds = true };
         AutomationProperties.SetName(canvas, "Área de visualização");
+        var chart = new Grid();
+        chart.Children.Add(canvas);
+        if (ViewMode == "Teia") chart.Children.Add(WebSizeControl());
         var graphicCard = new Border { Background = surface, CornerRadius = new CornerRadius(14),
-            Margin = new Thickness(0, 0, 12, 0), Child = canvas };
+            Margin = new Thickness(0, 0, 12, 0), Child = chart };
         chartCanvas = canvas;
         chartHost = graphicCard;
         canvas.SizeChanged += (_, _) => ResizeChart(canvas);
@@ -644,107 +653,38 @@ public sealed partial class Explorer : Window
         catch (System.ComponentModel.Win32Exception) { saveError = "Não foi possível abrir o item."; Render(); }
     }
 
-    private record Mark(string Name, long Size, Brush Color, Action Open, string? Status = null, string? Caption = null);
+    private record Mark(string Key, string Name, long Size, Brush Color, Action Open,
+        string? Status = null, string? Caption = null, long? Bytes = null);
 
     private void Draw(Canvas canvas)
     {
         if (canvas.ActualWidth < 100 || canvas.ActualHeight < 100) return;
-        drift.Stop();
-        floating.Clear();
-        canvas.Children.Clear();
-        if (ViewMode == "Mapa") { DrawTreemap(canvas); return; }
+        if (ViewMode == "Mapa") { canvas.Children.Clear(); DrawTreemap(canvas); return; }
         var marks = current is null
             ? VisibleVolumes().OrderByDescending(d => d.Used)
-                .Select(d => new Mark(d.Name, d.Used, StatusColor(d.Status),
+                .Select(d => new Mark(d.Path, d.Name, d.Used, StatusColor(d.Status),
                     () => _ = Navigate(d.Path), d.Total > 0 ? $"{Storage.Format(d.Free)} livres" : "Capacidade indisponível")).ToArray()
-            : OrderEntries(snapshot?.Folders ?? []).Select(e => new Mark(e.Name, Measure(e), accent,
-                () => _ = Navigate(e.Path), Caption: MeasureLabel(e))).ToArray();
+            : OrderEntries(snapshot?.Folders ?? []).Select(e => new Mark(e.Path, e.Name, Measure(e), accent,
+                () => _ = Navigate(e.Path), Caption: MeasureLabel(e), Bytes: e.Size)).ToArray();
+        if (ViewMode == "Teia")
+        {
+            DrawWeb(canvas, marks);
+            animateNext = false;
+            return;
+        }
 
+        canvas.Children.Clear();
         if (marks.Length == 0)
         {
             string message = loading ? "Calculando tamanhos…" : readError ??
                 (current is null ? "Selecione unidades em Configurações › Permissões." : "Nenhuma subpasta.");
             Put(canvas, Label(message, 15, muted), 22, 25);
-            if (current is not null && ViewMode == "Teia") DrawCenter(canvas);
             return;
         }
-        if (ViewMode == "Colunas") DrawColumns(canvas, marks);
-        else DrawWeb(canvas, marks);
+        DrawColumns(canvas, marks);
         if (CanMove && animateNext)
             canvas.BeginAnimation(OpacityProperty, new DoubleAnimation(.72, 1, new Duration(TimeSpan.FromMilliseconds(225))));
         animateNext = false;
-        UpdateMotion();
-    }
-
-    private void DrawCenter(Canvas canvas)
-    {
-        bool canGoUp = current is not null && !AtNavigatorRoot(current);
-        string caption = current is null ? "Este PC" : canGoUp ? $"{CurrentName()}\n↑ Voltar" : CurrentName();
-        var center = Button(caption, Up, true);
-        center.Width = center.Height = 112;
-        center.Template = RoundedTemplate(56);
-        center.ContentTemplate = CaptionTemplate(TextWrapping.Wrap);
-        center.Background = panel;
-        center.Foreground = foreground;
-        center.BorderBrush = accent;
-        center.BorderThickness = new Thickness(1.5);
-        center.ToolTip = current;
-        center.IsEnabled = canGoUp;
-        double x = canvas.ActualWidth / 2, y = canvas.ActualHeight * .48;
-        Put(canvas, center, x - 56, y - 56);
-        if (fromNode is Point origin && CanMove)
-        {
-            var offset = new TranslateTransform();
-            center.RenderTransform = offset;
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            offset.BeginAnimation(TranslateTransform.XProperty,
-                new DoubleAnimation(origin.X - x, 0, TimeSpan.FromMilliseconds(230)) { EasingFunction = ease });
-            offset.BeginAnimation(TranslateTransform.YProperty,
-                new DoubleAnimation(origin.Y - y, 0, TimeSpan.FromMilliseconds(230)) { EasingFunction = ease });
-        }
-        fromNode = null;
-    }
-
-    private void DrawWeb(Canvas canvas, Mark[] marks)
-    {
-        const int limit = 20;
-        int count = Math.Min(marks.Length, limit);
-        double cx = canvas.ActualWidth / 2, cy = canvas.ActualHeight * .48;
-        double radiusX = Math.Max(55, cx - 75), radiusY = Math.Max(45, cy - 72);
-        double size = Math.Clamp(80 - count * 3.6, 20, 72);
-        for (int i = 0; i < count; i++)
-        {
-            var mark = marks[i];
-            double angle = .24 + i * 2 * Math.PI / count;
-            double jitter = 1 - (i % 3) * .075;
-            double x = cx + radiusX * Math.Cos(angle) * jitter;
-            double y = cy + radiusY * Math.Sin(angle) * jitter;
-            var line = new Line { X1 = cx, Y1 = cy, X2 = x, Y2 = y, Stroke = muted, StrokeThickness = 1, Opacity = .40 };
-            canvas.Children.Add(line);
-            var node = new StackPanel { Width = 122 };
-            var dot = Button("", () => { fromNode = new Point(x, y); mark.Open(); });
-            dot.Background = mark.Color;
-            dot.ToolTip = mark.Name;
-            dot.Width = dot.Height = size;
-            dot.Template = RoundedTemplate(size / 2);
-            dot.Margin = new Thickness(0);
-            dot.HorizontalAlignment = HorizontalAlignment.Center;
-            AutomationProperties.SetName(dot, mark.Name);
-            node.Children.Add(dot);
-            var info = Label($"{mark.Name}\n{mark.Caption ?? Storage.Format(mark.Size)}" +
-                (preferences.StatusLabels && mark.Status is not null ? $" · {mark.Status}" : ""), 12, foreground);
-            info.TextAlignment = TextAlignment.Center;
-            info.TextTrimming = TextTrimming.CharacterEllipsis;
-            info.TextWrapping = TextWrapping.NoWrap;
-            info.ToolTip = mark.Name;
-            node.Children.Add(info);
-            var offset = new TranslateTransform();
-            node.RenderTransform = offset;
-            Put(canvas, node, x - 61, y - size / 2);
-            floating.Add((offset, line, new Point(x, y)));
-        }
-        DrawCenter(canvas);
-        if (marks.Length > count) Put(canvas, Label($"Mostrando {count} itens. Veja todos na lista.", 12, muted), 12, 3);
     }
 
     private void DrawColumns(Canvas canvas, Mark[] marks)
@@ -793,28 +733,6 @@ public sealed partial class Explorer : Window
         if (current is null) Put(canvas, DiskLegend(), 12, height - 33);
         else Put(canvas, Label(marks.Length > count ? $"Mostrando {count} itens. Veja todos na lista." :
             "Selecione uma coluna para abrir a pasta.", 12, muted), 12, height - 29);
-    }
-
-    private void UpdateMotion()
-    {
-        if (IsActive && floating.Count > 0 && CanMove && preferences.Float)
-        {
-            if (!drift.IsEnabled) { motion.Restart(); drift.Start(); }
-        }
-        else drift.Stop();
-    }
-
-    private void MoveNodes()
-    {
-        double time = motion.Elapsed.TotalSeconds;
-        for (int i = 0; i < floating.Count; i++)
-        {
-            var (offset, line, anchor) = floating[i];
-            offset.X = Math.Sin(time * (.8 + (i % 4) * .07) + i * 1.7) * 5;
-            offset.Y = Math.Sin(time * (.9 + (i % 3) * .06) + i * 2.3) * 4;
-            line.X2 = anchor.X + offset.X;
-            line.Y2 = anchor.Y + offset.Y;
-        }
     }
 
     private CheckBox Check(string name, bool active) => new()
