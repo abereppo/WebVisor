@@ -12,6 +12,8 @@ A verificação usa uma fonte sintética e cobre o carregamento, os totais na ab
 
 O explorador do redesenho traz a árvore de pastas à esquerda e um seletor de **Teia**, **Gráfico** de colunas e **Apenas árvore**. A troca mantém o diretório em foco e as pastas expandidas. A árvore lateral recolhe pelo botão da barra superior, liberando espaço para a visualização. Abra uma pasta pela árvore com Enter ou clique duplo. O **Mapa de armazenamento** fica no menu **Mais**.
 
+Os controles acima da árvore permitem selecionar um disco, abrir uma pasta por endereço como raiz, ordenar por tamanho, nome ou modificação e recolher as subpastas. As setas do rodapé alternam entre discos autorizados. Na Teia, a guia ao lado da árvore lista as subpastas imediatas do diretório em foco. Escolher um marcador seleciona a pasta e rola a árvore até ela. A localização na Teia fica em foco. Ao selecionar um arquivo na árvore, o painel de detalhes mostra o tamanho e a origem disponível nos metadados locais.
+
 ## Alfa 0.2.0
 
 Execute o portátil para Windows x64 e escolha as fontes que o WherePath pode ler. O explorador oferece Teia, Colunas, Árvore e Mapa. A lista lateral mostra arquivos e os detalhes do item selecionado. URLs de origem e referência são lidas localmente de `Zone.Identifier`, quando disponíveis.

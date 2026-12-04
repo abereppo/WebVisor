@@ -76,6 +76,7 @@ public sealed partial class Explorer
         Func<Entry, IComparable> key = sortBy switch
         {
             "Nome" => entry => entry.Name,
+            "Tamanho" => entry => entry.Size,
             "Última alteração" => entry => entry.Modified,
             "Último acesso" => entry => entry.Accessed,
             "Arquivos" => entry => entry.FileCount,

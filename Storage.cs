@@ -104,7 +104,15 @@ public sealed class Storage
     {
         // Discovery lists network mappings without reading their contents.
         if (drive.DriveType == DriveType.Network) return new(drive.Name, 0, 0, $"Rede {drive.Name.TrimEnd('\\')}");
-        try { return drive.IsReady ? new(drive.Name, drive.TotalSize, drive.TotalFreeSpace) : null; }
+        try
+        {
+            if (!drive.IsReady) return null;
+            string label = "";
+            try { label = drive.VolumeLabel; }
+            catch (Exception error) when (IsReadError(error)) { }
+            return new(drive.Name, drive.TotalSize, drive.TotalFreeSpace,
+                string.IsNullOrWhiteSpace(label) ? null : $"{label} ({drive.Name.TrimEnd('\\')})");
+        }
         catch (Exception e) when (IsReadError(e)) { return null; }
     }
 
