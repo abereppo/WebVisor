@@ -19,7 +19,8 @@ internal static partial class Program
         string file = Path.Combine(last, "origem.txt");
         File.WriteAllBytes(file, new byte[123]);
         File.WriteAllText(file + ":Zone.Identifier", "[ZoneTransfer]\r\nHostUrl=https://cdn.example.org/origem.txt\r\n");
-        for (int i = 0; i < 36; i++) Directory.CreateDirectory(Path.Combine(root, $"Pasta {i:00}"));
+        string firstByName = Directory.CreateDirectory(Path.Combine(root, "A-entrada")).FullName;
+        for (int i = 0; i < 35; i++) Directory.CreateDirectory(Path.Combine(root, $"Pasta {i:00}"));
         Directory.SetLastWriteTimeUtc(last, DateTime.UtcNow.AddDays(1));
 
         var storage = new Storage();
@@ -32,15 +33,18 @@ internal static partial class Program
         try
         {
             Pump();
+            bool DiskInFocus(string name, string path) =>
+                Elements<TextBlock>(window).Any(label => AutomationProperties.GetName(label) == $"Disco atual: {name}") &&
+                Elements<TreeView>(window).Any(tree => tree.Items.OfType<TreeViewItem>().Any(item => Equals(item.Tag, path)));
             var volumes = OpenNavigatorPopup(window, "Selecionar disco");
             Require(Elements<Button>(volumes).Any(button => Equals(button.Content, "Disco bloqueado · Autorizar")),
                 "Disco sem permissão aparece com indicação de autorização");
             Click(volumes, "Disco B");
-            WaitFor(() => Elements<TextBlock>(window).Any(label => AutomationProperties.GetName(label) == "Disco atual: Disco B"));
+            WaitFor(() => DiskInFocus("Disco B", second));
             ClickNamed(window, "Próximo disco");
-            WaitFor(() => Elements<TextBlock>(window).Any(label => AutomationProperties.GetName(label) == "Disco atual: Disco A"));
+            WaitFor(() => DiskInFocus("Disco A", first));
             ClickNamed(window, "Disco anterior");
-            WaitFor(() => Elements<TextBlock>(window).Any(label => AutomationProperties.GetName(label) == "Disco atual: Disco B"));
+            WaitFor(() => DiskInFocus("Disco B", second));
             Require(!preferences.Drives.Contains(blocked), "As setas alternam apenas entre discos autorizados");
             Console.WriteLine("PASS FONTE-DISCOS");
 
@@ -48,8 +52,12 @@ internal static partial class Program
             var input = Find<TextBox>(form, box => AutomationProperties.GetName(box) == "Endereço da pasta");
             input.Text = "pasta-relativa";
             Click(form, "Abrir como raiz");
-            Require(Elements<TextBlock>(form).Any(label => label.Text.StartsWith("Informe um caminho completo")),
+            Require(Elements<TextBlock>(form).Any(label => label.IsVisible && label.Text.StartsWith("Informe um caminho completo")),
                 "O formulário mantém o erro de caminho inválido visível");
+            input.Text = Path.Combine(first, "pasta-inexistente");
+            Click(form, "Abrir como raiz");
+            WaitFor(() => Elements<TextBlock>(form).Any(label => label.IsVisible && label.Text.StartsWith("A pasta não existe")));
+            Require(DiskInFocus("Disco B", second), "A pasta inexistente não muda a raiz em foco");
             input.Text = $"  \"{root}\"  ";
             Click(form, "Abrir como raiz");
             WaitFor(() => Elements<TreeView>(window).Any(tree => tree.Items.OfType<TreeViewItem>().Any(item =>
@@ -68,7 +76,7 @@ internal static partial class Program
             }
             Sort("Data de modificação", last);
             Sort("Tamanho", big);
-            Sort("Ordem alfabética", big);
+            Sort("Ordem alfabética", firstByName);
             var guide = Find<ListBox>(window, list => AutomationProperties.GetName(list) == "Guia de subpastas da Teia");
             Require(guide.Items.Count == 38 && guide.Items[^1] is Entry final && final.Path == last,
                 "Guia acompanha todas as subpastas imediatas e a ordem escolhida");
@@ -95,6 +103,14 @@ internal static partial class Program
             window.AuthorizeAndOpen(last);
             WaitFor(() => Elements<TextBlock>(window).Any(label => label.Text == "Z-final") &&
                 Elements<ListBox>(window).Any(list => AutomationProperties.GetName(list) == "Guia de subpastas da Teia" && list.Items.Count == 0));
+            var more = Find<Button>(window, b => Equals(b.Content, "Mais"));
+            more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            more.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Atualizar leitura"))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            more.ContextMenu.IsOpen = false;
+            WaitFor(() => Elements<Button>(window).Any(button => Equals(button.Content, "Atualizar")));
+            Require(Equals(Elements<TreeView>(window).Single().Items.OfType<TreeViewItem>().Single().Tag, root),
+                "Atualizar uma subpasta conserva a raiz escolhida no formulário");
             Console.WriteLine("PASS FONTE-ARVORE-GUIA");
         }
         finally { window.Close(); }
