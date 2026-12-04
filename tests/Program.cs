@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -26,7 +27,7 @@ internal static partial class Program
         var storage = new Storage();
         string settingsPath = Path.Combine(path, "preferences.json");
         var store = new PreferenceStore(settingsPath);
-        var prefs = new Preferences { Float = false };
+        var prefs = new Preferences { Float = false, Motion = "Ativar" };
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Explorer? window = null;
         try
@@ -87,9 +88,9 @@ internal static partial class Program
             Click(window, "Continuar");
             Require(store.Load().Drives.SequenceEqual([root]) && store.Load().Configured, "Seleção explícita persistida");
             Capture(window, args, "teia-unidades");
-            Click(window, "Colunas");
+            ChooseView(window, "Gráfico");
             Capture(window, args, "colunas-unidades");
-            Click(window, "Teia");
+            ChooseView(window, "Teia");
             Console.WriteLine("PASS ALFA-01");
             var navigate = typeof(Explorer).GetMethod("Navigate", BindingFlags.Instance | BindingFlags.NonPublic)!;
             var opening = (Task)navigate.Invoke(window, [path])!;
@@ -107,21 +108,51 @@ internal static partial class Program
             Console.WriteLine("PASS ALFA-03");
             Console.WriteLine("PASS WP-32");
             Capture(window, args, "teia");
-            Click(window, "Colunas");
+            var tree = Elements<TreeView>(window).Single();
+            var rootItem = (TreeViewItem)tree.Items[0];
+            var branch = rootItem.Items.OfType<TreeViewItem>().Single(item => Equals(item.Tag, child));
+            branch.IsExpanded = true;
+            WaitFor(() => branch.Items.OfType<TreeViewItem>().Any(item => item.Header?.ToString()?.Contains("nested.txt") == true));
+            Require(!Find<Button>(window, b => Equals(b.Content, "Arquivo")).IsEnabled &&
+                !Find<Button>(window, b => Equals(b.Content, "Editar")).IsEnabled, "Menus superiores aguardam ações");
+            ChooseView(window, "Gráfico");
+            Console.WriteLine("PASS MODO-MENU");
             Require(Elements<TextBlock>(window).Any(t => t.Text == folderTitle) &&
                 Elements<TextBlock>(window).Any(t => t.Text == "Espaço ocupado por pasta") &&
                 Elements<ListBox>(window).Single().Items.Count >= 2 &&
                 Elements<Button>(window).Any(b => Equals(b.Content, "Página: example.org")), "Colunas mantêm pasta, lista e detalhes");
             Capture(window, args, "colunas");
             Console.WriteLine("PASS WP-20");
-            Click(window, "Árvore");
-            Require(Elements<TreeView>(window).Any(), "Árvore acessível como alternativa de navegação");
+            var graphic = Find<Canvas>(window, c => AutomationProperties.GetName(c) == "Área de visualização");
+            double expandedWidth = graphic.ActualWidth;
+            Find<Button>(window, b => AutomationProperties.GetName(b) == "Recolher árvore")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Require(tree.IsVisible, "Painel permanece visível enquanto inicia o deslizamento");
+            WaitFor(() => !tree.IsVisible && graphic.ActualWidth > expandedWidth + 200);
+            Find<Button>(window, b => AutomationProperties.GetName(b) == "Mostrar árvore")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(() => tree.IsVisible && Math.Abs(graphic.ActualWidth - expandedWidth) < 1);
+            Require(branch.IsExpanded, "Fechar e reabrir preservam a expansão");
+            Console.WriteLine("PASS MODO-PAINEL");
+            ChooseView(window, "Apenas árvore");
+            Require(ReferenceEquals(Elements<TreeView>(window).Single(), tree) && branch.IsExpanded &&
+                tree.ActualWidth > 450 && !Elements<Canvas>(window).Any(c => AutomationProperties.GetName(c) == "Área de visualização") &&
+                Elements<TextBlock>(window).Any(t => t.Text == folderTitle), "Apenas árvore amplia a árvore e mantém a pasta e a expansão");
+            Console.WriteLine("PASS MODO-ARVORE");
             Capture(window, args, "arvore");
-            Click(window, "Mapa");
+            var more = Find<Button>(window, b => Equals(b.Content, "Mais"));
+            more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            more.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Mapa de armazenamento"))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            more.ContextMenu.IsOpen = false;
+            Pump();
             Require(Elements<TextBlock>(window).Any(x => x.Text == "Mapa de armazenamento"), "Treemap acessível");
             Capture(window, args, "mapa");
             Console.WriteLine("PASS WP-24");
-            Click(window, "Teia");
+            ChooseView(window, "Teia");
+            Require(ReferenceEquals(tree, Elements<TreeView>(window).Single()) && branch.IsExpanded &&
+                Elements<TextBlock>(window).Any(t => t.Text == folderTitle), "Voltar à Teia conserva a árvore e a pasta atual");
+            Console.WriteLine("PASS MODO-NAVEGACAO");
             Find<Button>(window, x => AutomationProperties.GetName(x) == "Subpasta")
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             WaitFor(() => Elements<Button>(window).Any(b => Equals(b.Content, "Subpasta\n↑ Voltar")));
@@ -155,6 +186,16 @@ internal static partial class Program
                 Path.GetFileName(workspace).StartsWith("WherePath-check-", StringComparison.Ordinal))
                 Directory.Delete(workspace, true);
         }
+    }
+
+    private static void ChooseView(Window window, string caption)
+    {
+        Find<Button>(window, b => AutomationProperties.GetName(b).StartsWith("Visualização atual:"))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var popup = Find<Popup>(window, candidate => candidate.IsOpen);
+        Require(Elements<Button>(popup.Child).Select(b => b.Content?.ToString()).SequenceEqual(["Teia", "Gráfico", "Apenas árvore"]),
+            "O seletor oferece os três modos de visualização");
+        Click(popup.Child, caption);
     }
 
     private static void Capture(Window window, string[] args, string name)

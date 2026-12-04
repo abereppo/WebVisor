@@ -10,6 +10,8 @@ Os totais das pastas ficam em memória durante a sessão. Ao navegar sem filtros
 
 A verificação usa uma fonte sintética e cobre o carregamento, os totais na abertura, o clique na Teia, a reutilização de totais com variação de maiúsculas e minúsculas no caminho, a leitura parcial, nova tentativa e cancelamento.
 
+O explorador do redesenho traz a árvore de pastas à esquerda e um seletor de **Teia**, **Gráfico** de colunas e **Apenas árvore**. A troca mantém o diretório em foco e as pastas expandidas. A árvore lateral recolhe pelo botão da barra superior, liberando espaço para a visualização. Abra uma pasta pela árvore com Enter ou clique duplo. O **Mapa de armazenamento** fica no menu **Mais**.
+
 ## Alfa 0.2.0
 
 Execute o portátil para Windows x64 e escolha as fontes que o WherePath pode ler. O explorador oferece Teia, Colunas, Árvore e Mapa. A lista lateral mostra arquivos e os detalhes do item selecionado. URLs de origem e referência são lidas localmente de `Zone.Identifier`, quando disponíveis.

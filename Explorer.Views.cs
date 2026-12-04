@@ -97,77 +97,9 @@ public sealed partial class Explorer
         return container;
     }
 
-    private void DrawTree(Canvas canvas)
-    {
-        var tree = new TreeView
-        {
-            Width = canvas.ActualWidth - 16, Height = canvas.ActualHeight - 20,
-            Background = surface, Foreground = foreground, BorderThickness = new Thickness(0), Padding = new Thickness(9)
-        };
-        AutomationProperties.SetName(tree, "Árvore de pastas");
-        VirtualizingPanel.SetIsVirtualizing(tree, true);
-        VirtualizingPanel.SetVirtualizationMode(tree, VirtualizationMode.Recycling);
-        var root = new TreeViewItem { Header = CurrentName(), IsExpanded = true, Foreground = foreground };
-        tree.Items.Add(root);
-        if (current is null)
-        {
-            foreach (var volume in VisibleVolumes()) root.Items.Add(TreeFolder(volume.Path, volume.Name, volume.Total > 0 ? Storage.Format(volume.Used) : "—", 1));
-        }
-        else
-        {
-            foreach (Entry folder in OrderEntries(snapshot?.Folders ?? [])) root.Items.Add(TreeFolder(folder.Path, folder.Name, MeasureLabel(folder), 1));
-            foreach (Entry file in OrderEntries(snapshot?.Files ?? [])) root.Items.Add(TreeFile(file));
-            if (loading && root.Items.Count == 0) root.Items.Add(Label("Listando pastas…", 13, muted));
-        }
-        Put(canvas, tree, 8, 8);
-    }
-
-    private TreeViewItem TreeFolder(string path, string name, string size, int depth)
-    {
-        var item = new TreeViewItem { Header = $"{name}   {size}", Foreground = foreground, Tag = path };
-        bool loaded = false;
-        item.Items.Add("…");
-        item.MouseDoubleClick += (_, e) =>
-        {
-            if (item.IsSelected) { e.Handled = true; _ = Navigate(path); }
-        };
-        item.Expanded += async (_, e) =>
-        {
-            if (e.OriginalSource != item || loaded) return;
-            loaded = true;
-            using var token = new CancellationTokenSource();
-            void Stop(object sender, RoutedEventArgs args) => token.Cancel();
-            item.Unloaded += Stop;
-            bool entered = false;
-            try
-            {
-                await treeReads.WaitAsync(token.Token);
-                entered = true;
-                var allowed = preferences.Drives.ToArray();
-                ScanFilter selectedFilter = filter;
-                var listing = await Task.Run(() => storage.Scan(path, allowed, selectedFilter, null, token.Token), token.Token);
-                if (token.IsCancellationRequested) return;
-                item.Items.Clear();
-                foreach (var child in OrderEntries(listing.Folders)) item.Items.Add(TreeFolder(child.Path, child.Name, MeasureLabel(child), depth + 1));
-                foreach (var file in OrderEntries(listing.Files)) item.Items.Add(TreeFile(file));
-                if (listing.Skipped > 0) item.Items.Add(Label("Leitura parcial", 12, muted));
-                if (item.Items.Count == 0) item.Items.Add(Label("Pasta vazia", 12, muted));
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception error) when (Storage.IsReadError(error) || error is ArgumentException
-                or System.Text.RegularExpressions.RegexMatchTimeoutException)
-            { item.Items.Clear(); item.Items.Add(Label("Pasta inacessível", 12, muted)); }
-            finally { if (entered) treeReads.Release(); item.Unloaded -= Stop; }
-        };
-        item.ContextMenu = FileMenu(() => new Entry(path, name, true, 0));
-        if (depth <= treeDepth)
-            item.Loaded += (_, _) => { if (!loaded) item.IsExpanded = true; };
-        return item;
-    }
-
     private TreeViewItem TreeFile(Entry file)
     {
-        var item = new TreeViewItem { Header = $"{file.Name}   {MeasureLabel(file)}", Foreground = foreground, Tag = file };
+        var item = new TreeViewItem { Header = $"{file.Name}   {MeasureLabel(file)}", Tag = file };
         item.Selected += (_, e) =>
         {
             if (e.OriginalSource == item) _ = SelectEntry(file);

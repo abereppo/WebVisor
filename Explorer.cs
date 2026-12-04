@@ -93,6 +93,8 @@ public sealed partial class Explorer : Window
         {
             windowClosed = true;
             drift.Stop();
+            folderTreeRead?.Cancel();
+            folderTreeRead?.Dispose();
             scan?.Cancel();
             mapWork?.Cancel();
             SystemEvents.UserPreferenceChanged -= SystemPreferenceChanged;
@@ -154,18 +156,43 @@ public sealed partial class Explorer : Window
         if (windowClosed) return;
         drift.Stop();
         floating.Clear();
+        if (treeSlot is not null) treeSlot.Child = null;
+        treeSlot = null;
+        viewSelector = null;
         explorerBody = null;
         chartCanvas = null;
         chartHost = null;
         partialNotice = null;
         Palette();
         Background = background;
-        var shell = new Grid();
-        shell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(185) });
-        shell.ColumnDefinitions.Add(new ColumnDefinition());
+        var shell = new DockPanel();
         Content = shell;
+        var menuBar = NavigatorBar();
+        DockPanel.SetDock(menuBar, Dock.Top);
+        shell.Children.Add(menuBar);
+        if (settings is null)
+        {
+            var layout = new Grid();
+            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            layout.ColumnDefinitions.Add(new ColumnDefinition());
+            treeDrawer = ViewMode == "Árvore" ? null : TreeDrawer();
+            if (treeDrawer is not null) layout.Children.Add(treeDrawer);
+            var explorer = ExplorerView();
+            Grid.SetColumn(explorer, 1);
+            layout.Children.Add(explorer);
+            if (saveError is not null) AddSaveNotice(layout);
+            shell.Children.Add(layout);
+            if (focusViewSelector) viewSelector?.Focus();
+            focusViewSelector = false;
+            return;
+        }
+        treeDrawer = null;
+        var settingsLayout = new Grid();
+        settingsLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(185) });
+        settingsLayout.ColumnDefinitions.Add(new ColumnDefinition());
+        shell.Children.Add(settingsLayout);
         var sidebarShell = new DockPanel { Background = panel };
-        shell.Children.Add(sidebarShell);
+        settingsLayout.Children.Add(sidebarShell);
         var identity = Label("•  WherePath", 19, accent, true);
         identity.Margin = new Thickness(16, 13, 10, 15);
         DockPanel.SetDock(identity, Dock.Top);
@@ -176,45 +203,29 @@ public sealed partial class Explorer : Window
         sidebarShell.Children.Add(footer);
         var sidebar = Panel(panel, 12);
         sidebarShell.Children.Add(sidebar);
-        AddButton(sidebar, settings is null ? "Explorador" : "←  Explorador", () =>
+        AddButton(sidebar, "←  Explorador", () =>
         {
             if (!preferences.Configured) return;
             settings = null;
             Render();
-        }, settings is null);
-        if (settings is not null)
-        {
-            sidebar.Children.Add(Label("Configurações", 15, foreground, true));
-            foreach (string tab in new[] { "Aparência", "Acessibilidade", "Permissões" })
-                AddButton(sidebar, tab, () => { settings = tab; Render(); }, settings == tab);
-        }
-        else
-        {
-            sidebar.Children.Add(Label("Unidades", 13, muted, true));
-            foreach (var drive in VisibleVolumes())
-            {
-                var item = AddButton(sidebar, drive.Name, () => _ = Navigate(drive.Path));
-                item.HorizontalContentAlignment = HorizontalAlignment.Left;
-                if (drive.Total > 0)
-                {
-                    var status = Label($"{Storage.Format(drive.Free)} livres", 12, StatusColor(drive.Status));
-                    status.Margin = new Thickness(13, 0, 2, 9);
-                    sidebar.Children.Add(status);
-                }
-            }
-        }
-        var content = settings is not null ? SettingsView(settings) : ExplorerView();
+        });
+        sidebar.Children.Add(Label("Configurações", 15, foreground, true));
+        foreach (string tab in new[] { "Aparência", "Acessibilidade", "Permissões" })
+            AddButton(sidebar, tab, () => { settings = tab; Render(); }, settings == tab);
+        var content = SettingsView(settings);
         Grid.SetColumn(content, 1);
-        shell.Children.Add(content);
-        if (saveError is not null)
-        {
-            var notification = Label(saveError, 13, critical);
-            notification.VerticalAlignment = VerticalAlignment.Bottom;
-            notification.HorizontalAlignment = HorizontalAlignment.Right;
-            notification.Background = panel;
-            Grid.SetColumn(notification, 1);
-            shell.Children.Add(notification);
-        }
+        settingsLayout.Children.Add(content);
+        if (saveError is not null) AddSaveNotice(settingsLayout);
+    }
+
+    private void AddSaveNotice(Grid layout)
+    {
+        var notice = Label(saveError!, 13, critical);
+        notice.VerticalAlignment = VerticalAlignment.Bottom;
+        notice.HorizontalAlignment = HorizontalAlignment.Right;
+        notice.Background = panel;
+        Grid.SetColumn(notice, 1);
+        layout.Children.Add(notice);
     }
 
     private Brush StatusColor(int status) => status switch { 0 => comfortable, 1 => low, 2 => critical, _ => muted };
@@ -316,8 +327,9 @@ public sealed partial class Explorer : Window
 
     private void UpdateExplorer()
     {
-        if (windowClosed || explorerBody is null || chartCanvas is null || settings is not null) return;
-        Draw(chartCanvas);
+        if (windowClosed || explorerBody is null || settings is not null) return;
+        if (!drawerMoving && chartCanvas is not null) Draw(chartCanvas);
+        RefreshFolderTree();
         RefreshPartialNotice();
         RefreshDetails();
     }
@@ -332,7 +344,7 @@ public sealed partial class Explorer : Window
 
     private void RefreshDetails()
     {
-        if (windowClosed || explorerBody is null || chartCanvas is null || settings is not null) return;
+        if (windowClosed || explorerBody is null || settings is not null) return;
         var previous = FindList(explorerBody);
         var oldScroll = previous is not null ? Descendants<ScrollViewer>(previous).FirstOrDefault() : null;
         double offset = oldScroll?.VerticalOffset ?? 0;
@@ -373,13 +385,8 @@ public sealed partial class Explorer : Window
         view.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         view.RowDefinitions.Add(new RowDefinition());
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 14), LastChildFill = true };
-        var modes = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
-        DockPanel.SetDock(modes, Dock.Right);
-        header.Children.Add(modes);
-        AddButton(modes, "Teia", () => SetMode("Teia"), ViewMode == "Teia");
-        AddButton(modes, "Colunas", () => SetMode("Colunas"), ViewMode == "Colunas");
-        AddButton(modes, "Árvore", () => SetMode("Árvore"), ViewMode == "Árvore");
-        AddButton(modes, "Mapa", () => SetMode("Mapa"), ViewMode == "Mapa");
+        var modes = ViewMenu();
+        modes.HorizontalAlignment = HorizontalAlignment.Left;
         var title = new StackPanel();
         var crumbs = new WrapPanel();
         AddButton(crumbs, "Este PC", () => _ = Navigate(null));
@@ -400,6 +407,7 @@ public sealed partial class Explorer : Window
         title.Children.Add(Label(CurrentName(), 30, foreground, true));
         header.Children.Add(title);
         var heading = new StackPanel();
+        heading.Children.Add(modes);
         heading.Children.Add(header);
         heading.Children.Add(CommandBar());
         partialNotice = Label("", 13, muted);
@@ -418,14 +426,23 @@ public sealed partial class Explorer : Window
         }
         Grid.SetRow(body, 1);
         view.Children.Add(body);
+        explorerBody = body;
+
+        if (ViewMode == "Árvore")
+        {
+            chartHost = TreePane();
+            body.Children.Add(chartHost);
+            AddDetails(body);
+            return view;
+        }
 
         var canvas = new Canvas { ClipToBounds = true };
+        AutomationProperties.SetName(canvas, "Área de visualização");
         var graphicCard = new Border { Background = surface, CornerRadius = new CornerRadius(14),
             Margin = new Thickness(0, 0, 12, 0), Child = canvas };
         chartCanvas = canvas;
         chartHost = graphicCard;
-        explorerBody = body;
-        canvas.SizeChanged += (_, _) => { if (ReferenceEquals(chartCanvas, canvas)) Draw(canvas); };
+        canvas.SizeChanged += (_, _) => ResizeChart(canvas);
         if (body.RowDefinitions.Count > 0) Grid.SetRow(graphicCard, 1);
         body.Children.Add(graphicCard);
         AddDetails(body);
@@ -628,7 +645,6 @@ public sealed partial class Explorer : Window
         drift.Stop();
         floating.Clear();
         canvas.Children.Clear();
-        if (ViewMode == "Árvore") { DrawTree(canvas); return; }
         if (ViewMode == "Mapa") { DrawTreemap(canvas); return; }
         var marks = current is null
             ? VisibleVolumes().OrderByDescending(d => d.Used)
