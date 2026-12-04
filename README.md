@@ -2,17 +2,51 @@
 
 Gerenciador de armazenamento para Windows que mostra o que ocupa espaço, permite explorar pastas em uma interface interativa e revela a origem dos downloads quando disponível.
 
-## Alfa 0.1.0
+## Alfa 0.2.0
 
-Na primeira abertura, selecione os discos que o app pode ler. Use **Teia** ou **Colunas** para visitar pastas, o caminho superior para voltar e a lista lateral para selecionar arquivos. A origem aparece quando o arquivo conserva o metadado local do Windows.
+Execute o portátil para Windows x64 e escolha as fontes que o WherePath pode ler. O explorador oferece Teia, Colunas, Árvore e Mapa. A lista lateral mostra arquivos e os detalhes do item selecionado. URLs de origem e referência são lidas localmente de `Zone.Identifier`, quando disponíveis.
 
-Em Configurações, escolha o tema, ajuste as cores e o movimento e altere as unidades permitidas. As preferências ficam no perfil local do Windows.
+- **Varredura:** o primeiro nível aparece antes dos totais. Os valores chegam em lotes e o cancelamento preserva o que já apareceu. A varredura usa metadados de diretório do Windows e guarda totais na sessão para evitar varrer os mesmos descendentes de novo. Use **Atualizar** para recarregar alterações no disco.
+- **Aparência:** cinco temas, seletor visual de matiz, saturação e brilho, cor atual e prévia. Hexadecimal é opcional. Configurações também inclui escala de texto, movimento e permissões.
+- **Análise:** árvore expansível, treemap com opções de apresentação, tamanho lógico, espaço alocado quando disponível, contagem, porcentagem, unidade e precisão. Há filtros de nome ou caminho, curinga, regex e regras de inclusão e exclusão. Em um filtro, separe regras por linha e comece com `!` para excluir. Os detalhes podem mostrar alocação, datas e proprietário.
+- **Relatórios e ações:** exportação em PDF, impressão, ações de arquivos, compressão e descompressão NTFS. O menu **Mais** oferece integração opcional com o Explorador e reabertura elevada pelo Windows. Para destinos existentes, a cópia ou movimentação de pastas exige outro destino em vez de mesclar.
+- **Fontes:** unidades locais, USB, pasta sincronizada e rede pelos caminhos do Windows. WebDAV e MTP têm integração de leitura. Credenciais WebDAV ficam em memória na sessão e só podem ser informadas para HTTPS. Quando a fonte não fornece alocação, a coluna mostra um traço.
 
-A varredura usa tamanho lógico, ignora pontos de nova análise e pode indicar tamanho parcial. O gráfico mostra um subconjunto dos maiores itens quando o nível tem muitas pastas. A lista lateral mostra todos os itens encontrados.
+### Correções e refatoração
 
-## Compilar e verificar
+| Problema | Correção |
+| --- | --- |
+| A 0.1.0 ocultava o nível até terminar de medir toda a subárvore. | Separação da listagem inicial, cálculo de totais e cache de sessão, com propagação de cancelamento e rejeição de lotes antigos. |
+| A personalização dependia de entrada hexadecimal. | O gradiente visual tem matiz e navegação por teclado, com prévia e ações de aplicar ou cancelar. |
+| A linha selecionada e os seletores nativos ficavam ilegíveis em tema escuro. | Seleção com contraste calculado e controle de seleção desenhado com as cores do tema. |
+| A integração inicial do PDFsharp 6.5.0 falhou em tempo de execução por licença. | PDFsharp-WPF 6.2.4 com licença MIT incluída e teste que reabre o PDF gerado. |
+| A revisão encontrou risco de mescla de pasta com destino redirecionado, acesso residual do mapa e indentação ambígua no PDF recursivo. | O destino de pasta deve estar livre, as leituras do mapa são canceladas ao perder a autorização e o relatório visita cada pasta antes dos descendentes. |
+| Leitura do proprietário podia bloquear a UI e a atualização dos detalhes podia perder a posição da lista. | Consulta de proprietários em segundo plano com concorrência limitada e restauração da rolagem do painel. |
 
-Use Windows x64 e o SDK .NET 10.
+O código da interface foi dividido por configuração, visualização e ações. A enumeração, os adaptadores remotos e o relatório têm módulos próprios. Os controles e cartões seguem a direção visual do Figma, com diferenças de composição nas prévias de temas e no painel de detalhes.
+
+### Desempenho
+
+Em **30.720 arquivos e 504 pastas sintéticas**, nove rodadas alternadas com o cache do Windows aquecido e os mesmos bytes lógicos:
+
+| Métrica | 0.1.0 | 0.2.0 |
+| --- | ---: | ---: |
+| Tempo até o motor publicar o primeiro nível | 37,16 ms, no término | 0,33 ms |
+| Varredura completa, sem cache da aplicação | 37,16 ms | 35,57 ms |
+| Revisita com cache válido | Reenumera a árvore | 0,36 ms |
+| Alocação gerenciada na varredura completa | 13,88 MB | 2,15 MB |
+
+Essas são medianas medidas no motor, sem renderização. A alocação acumulada da thread de teste é uma métrica diferente de RAM residente. Disco inteiro, cache frio, HDD e rede real exigem medições próprias.
+
+### Cobertura e limites
+
+Os testes exercitaram escopo de leitura, pontos de nova análise, caminho longo, tamanhos, alocação NTFS, cache e cancelamento, filtros, origem visível no painel, troca de visualização, árvore, treemap, escolha visual de cores, preferências, compressão NTFS, PDF multipágina e WebDAV em servidor HTTP de teste local.
+
+A paridade com TreeSize Free é parcial. O WherePath usa enumeração nativa por diretório, sem leitura direta da MFT. A versão não traz a prévia ao passar o mouse nem todas as opções do editor de filtros e do treemap da referência. MTP físico, compartilhamento SMB real, WebDAV autenticado, integração no menu do Explorador, impressão física e identificação WOF em arquivos reais ainda precisam de validação. MTP e WebDAV estão limitados à leitura; o aplicativo não abre arquivos MTP. O cache descreve o último retrato lido nesta sessão. Use **Atualizar** se os dados mudarem.
+
+### Compilar e verificar
+
+Use Windows x64, volume de teste NTFS e SDK .NET 10. O teste de WebDAV usa apenas a interface de loopback.
 
 ```powershell
 dotnet build
@@ -20,3 +54,6 @@ pwsh -File scripts/Verify.ps1
 dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/alpha
 pwsh -File scripts/Verify.ps1 -Portable (Resolve-Path artifacts/alpha/WherePath.exe)
 ```
+
+O PDFsharp-WPF é distribuído sob a [licença MIT](licenses/PDFsharp.txt), também disponível no menu **Mais → Licenças**.
+

@@ -8,7 +8,12 @@ public partial class App : Application
     {
         base.OnStartup(e);
         var store = new PreferenceStore();
-        MainWindow = new Explorer(new Storage(), store.Load(), store);
+        var explorer = new Explorer(new Storage(), store.Load(), store);
+        MainWindow = explorer;
+        if (e.Args is ["--scan", string path])
+        {
+            explorer.Loaded += (_, _) => explorer.AuthorizeAndOpen(path);
+        }
         MainWindow.Show();
     }
 }

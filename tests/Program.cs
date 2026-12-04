@@ -9,13 +9,13 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using WherePath;
 
-internal static class Program
+internal static partial class Program
 {
     [STAThread]
     private static int Main(string[] args)
     {
-        string path = Path.Combine(Path.GetTempPath(), "WherePath-check-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(path);
+        string workspace = Directory.CreateTempSubdirectory("WherePath-check-").FullName;
+        string path = Directory.CreateDirectory(Path.Combine(workspace, "Downloads")).FullName;
         string child = Directory.CreateDirectory(Path.Combine(path, "Subpasta")).FullName;
         string download = Path.Combine(path, "download.pdf");
         string root = Path.GetPathRoot(path)!;
@@ -50,6 +50,10 @@ internal static class Program
                 Require(storage.Scan(path, [root], default).Skipped == 1, "Ignora junction durante a enumeração");
                 try { storage.Scan(junction, [root], default); throw new InvalidOperationException("Junction aberta diretamente."); }
                 catch (UnauthorizedAccessException) { }
+                var guard = typeof(Explorer).GetMethod("RequireUnusedDestination", BindingFlags.Static | BindingFlags.NonPublic)!;
+                try { guard.Invoke(null, [junction]); throw new InvalidOperationException("Transferência aceitou destino redirecionado."); }
+                catch (TargetInvocationException error) when (error.InnerException is IOException) { }
+                Console.WriteLine("PASS WP-28 destino redirecionado recusado");
             }
             finally { Directory.Delete(junction); }
             using (var cancel = new CancellationTokenSource())
@@ -66,6 +70,9 @@ internal static class Program
             Require(Storage.ReadOrigin(download).Download is null, "Esquema local excluído");
             File.WriteAllText(download + ":Zone.Identifier",
                 "[ZoneTransfer]\r\nHostUrl=https://cdn.example.org/report.pdf\r\nReferrerUrl=https://example.org/reports\r\n");
+            string checks = Directory.CreateDirectory(Path.Combine(workspace, "Verificações")).FullName;
+            Motor020(checks, path, root, download);
+            WebDav020().GetAwaiter().GetResult();
 
             window = new Explorer(storage, prefs, store,
                 () => [new(root, 256L << 30, 18L << 30), new("Z:\\", 1000L << 30, 448L << 30)]);
@@ -78,6 +85,10 @@ internal static class Program
             first.IsChecked = true;
             Click(window, "Continuar");
             Require(store.Load().Drives.SequenceEqual([root]) && store.Load().Configured, "Seleção explícita persistida");
+            Capture(window, args, "teia-unidades");
+            Click(window, "Colunas");
+            Capture(window, args, "colunas-unidades");
+            Click(window, "Teia");
             Console.WriteLine("PASS ALFA-01");
             var navigate = typeof(Explorer).GetMethod("Navigate", BindingFlags.Instance | BindingFlags.NonPublic)!;
             var opening = (Task)navigate.Invoke(window, [path])!;
@@ -89,9 +100,11 @@ internal static class Program
             var list = Elements<ListBox>(window).Single();
             list.SelectedItem = list.Items.Cast<object>().Single(item => item.ToString()!.Contains("download.pdf"));
             Pump();
+            WaitFor(() => Elements<Button>(window).Any(b => Equals(b.Content, "Página: example.org")));
             Require(Elements<Button>(window).Any(b => Equals(b.Content, "Página: example.org")) &&
                 Elements<Button>(window).Any(b => Equals(b.Content, "Download: cdn.example.org")), "Detalhes de origem na interface");
             Console.WriteLine("PASS ALFA-03");
+            Console.WriteLine("PASS WP-32");
             Capture(window, args, "teia");
             Click(window, "Colunas");
             Require(Elements<TextBlock>(window).Any(t => t.Text == folderTitle) &&
@@ -99,6 +112,14 @@ internal static class Program
                 Elements<ListBox>(window).Single().Items.Count >= 2 &&
                 Elements<Button>(window).Any(b => Equals(b.Content, "Página: example.org")), "Colunas mantêm pasta, lista e detalhes");
             Capture(window, args, "colunas");
+            Console.WriteLine("PASS WP-20");
+            Click(window, "Árvore");
+            Require(Elements<TreeView>(window).Any(), "Árvore acessível como alternativa de navegação");
+            Capture(window, args, "arvore");
+            Click(window, "Mapa");
+            Require(Elements<TextBlock>(window).Any(x => x.Text == "Mapa de armazenamento"), "Treemap acessível");
+            Capture(window, args, "mapa");
+            Console.WriteLine("PASS WP-24");
             Click(window, "Teia");
             Find<Button>(window, x => AutomationProperties.GetName(x) == "Subpasta")
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -110,6 +131,7 @@ internal static class Program
             Click(window, "Configurações");
             Click(window, "Alto contraste");
             Capture(window, args, "aparencia");
+            Picker020(window, store, args);
             Click(window, "Acessibilidade");
             Find<ComboBox>(window, x => AutomationProperties.GetName(x) == "Tamanho do texto").SelectedItem = "115%";
             Pump();
@@ -127,7 +149,9 @@ internal static class Program
         {
             window?.Close();
             app.Shutdown();
-            Directory.Delete(path, true);
+            if (Path.GetDirectoryName(workspace) == Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())) &&
+                Path.GetFileName(workspace).StartsWith("WherePath-check-", StringComparison.Ordinal))
+                Directory.Delete(workspace, true);
         }
     }
 
