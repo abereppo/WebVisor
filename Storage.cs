@@ -86,8 +86,10 @@ public record ScanFilter(string Text = "", string Mode = "Nome", bool HideEmpty 
 public sealed class Storage
 {
     private const int CacheLimit = 120_000;
+    private static readonly ScanFilter DefaultFilter = new();
     private readonly object cacheLock = new();
     private readonly Dictionary<(string Path, ScanFilter Filter), Totals> cache = [];
+    private Dictionary<string, Totals>? startupTotals;
     private long generation;
     private long directoriesRead;
     public long DirectoriesRead => Interlocked.Read(ref directoriesRead);
@@ -133,26 +135,52 @@ public sealed class Storage
 
     public void Invalidate()
     {
-        lock (cacheLock) { generation++; cache.Clear(); }
+        lock (cacheLock) { generation++; cache.Clear(); startupTotals = null; }
     }
 
     public Snapshot Scan(string path, IReadOnlyCollection<string> allowed, CancellationToken token) =>
-        Scan(path, allowed, new(), null, token);
+        Scan(path, allowed, DefaultFilter, null, token);
 
     public Snapshot Scan(string path, IReadOnlyCollection<string> allowed, ScanFilter filter,
-        Action<Snapshot>? progress, CancellationToken token)
+        Action<Snapshot>? progress, CancellationToken token) =>
+        ScanCore(path, allowed, filter, progress, token);
+
+    internal Snapshot WarmUp(string path, Action<StartupScanProgress> progress, CancellationToken token)
+    {
+        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal))
+            throw new IOException("O disco do Windows não está disponível.");
+
+        long version;
+        lock (cacheLock) version = generation;
+        var run = new StartupScanRun(progress);
+        var snapshot = ScanCore(path, [path], DefaultFilter, null, token, run);
+        run.Report(force: true);
+        lock (cacheLock)
+        {
+            token.ThrowIfCancellationRequested();
+            if (version == generation) startupTotals = run.TotalsByPath;
+        }
+        return snapshot;
+    }
+
+    private Snapshot ScanCore(string path, IReadOnlyCollection<string> allowed, ScanFilter filter,
+        Action<Snapshot>? progress, CancellationToken token, StartupScanRun? startup = null)
     {
         if (!Allowed(path, allowed)) throw new UnauthorizedAccessException();
         token.ThrowIfCancellationRequested();
         bool remote = RemoteSources.IsVirtual(path);
-        if (!remote && !VerifyPath(path)) return new([], [], 1);
+        if (!remote && !VerifyPath(path))
+        {
+            if (startup is not null) throw new DirectoryNotFoundException("O disco do Windows não está disponível.");
+            return new([], [], 1);
+        }
         long version;
         lock (cacheLock) version = generation;
         var matches = filter.Compile();
         var folders = new List<Entry>();
         var files = new List<Entry>();
         int skipped = 0;
-        foreach (var item in Read(path, true, remote, token, () => skipped++))
+        foreach (var item in Read(path, true, remote, token, () => skipped++, startup, requireReadable: startup is not null))
         {
             string fullName = Combine(path, item.Name, remote);
             if (item.Folder)
@@ -174,7 +202,7 @@ public sealed class Storage
                     progress(new(folders.ToArray(), fileArray, skipped + part.Skipped)
                         { Complete = false, Measured = index, Discovered = folders.Count });
                     updates.Restart();
-                });
+                }, startup);
             folders[index] = folder with { Size = total.Bytes, Allocated = total.Allocated,
                 FileCount = total.Files, Complete = true };
             skipped += total.Skipped;
@@ -203,16 +231,39 @@ public sealed class Storage
             Allocated + other.Allocated, Files + other.Files, Skipped + other.Skipped);
     }
 
-    private Totals Measure(string path, ScanFilter filter, Func<string, string, bool> matches, bool remote,
-        long version, CancellationToken token, Action<Totals>? partial)
+    private sealed class StartupScanRun(Action<StartupScanProgress> progress)
     {
-        if (Cached(path, filter, version, out var existing)) return existing;
+        private readonly Stopwatch elapsed = Stopwatch.StartNew();
+        private long visited;
+        private int skipped;
+        public Dictionary<string, Totals> TotalsByPath { get; } = new(StringComparer.Ordinal);
+
+        public void Visit()
+        {
+            visited++;
+            Report();
+        }
+
+        public void Skip() => skipped++;
+
+        public void Report(bool force = false)
+        {
+            if (!force && elapsed.ElapsedMilliseconds < 150) return;
+            progress(new(visited, skipped));
+            elapsed.Restart();
+        }
+    }
+
+    private Totals Measure(string path, ScanFilter filter, Func<string, string, bool> matches, bool remote,
+        long version, CancellationToken token, Action<Totals>? partial, StartupScanRun? startup)
+    {
+        if (startup is null && Cached(path, filter, version, out var existing)) return existing;
         bool names = !string.IsNullOrWhiteSpace(filter.Text) || remote;
         Frame Open(string value)
         {
             Frame? result = null;
             var entries = Read(value, names, remote, token,
-                () => result!.Total = result.Total with { Skipped = result.Total.Skipped + 1 }).GetEnumerator();
+                () => result!.Total = result.Total with { Skipped = result.Total.Skipped + 1 }, startup).GetEnumerator();
             return result = new(value, entries);
         }
         var stack = new Stack<Frame>();
@@ -227,7 +278,8 @@ public sealed class Storage
                 if (!frame.Entries.MoveNext())
                 {
                     stack.Pop().Entries.Dispose();
-                    Store(frame.Path, filter, version, frame.Total);
+                    if (startup is null) Store(frame.Path, filter, version, frame.Total);
+                    else startup.TotalsByPath[frame.Path] = frame.Total;
                     if (!stack.TryPeek(out var parent)) return frame.Total;
                     parent.Total = parent.Total.Add(frame.Total);
                     continue;
@@ -236,7 +288,7 @@ public sealed class Storage
                 if (item.Folder)
                 {
                     string nested = Combine(frame.Path, item.Name, remote);
-                    if (Cached(nested, filter, version, out var cached))
+                    if (startup is null && Cached(nested, filter, version, out var cached))
                         frame.Total = frame.Total.Add(cached);
                     else
                         stack.Push(Open(nested));
@@ -262,7 +314,12 @@ public sealed class Storage
     {
         lock (cacheLock)
         {
-            if (version == generation) return cache.TryGetValue((path, filter), out totals);
+            if (version == generation)
+            {
+                if (filter == DefaultFilter && startupTotals is not null && startupTotals.TryGetValue(path, out totals))
+                    return true;
+                return cache.TryGetValue((path, filter), out totals);
+            }
             totals = default;
             return false;
         }
@@ -277,10 +334,12 @@ public sealed class Storage
         }
     }
 
-    private IEnumerable<ScanItem> Read(string path, bool names, bool remote, CancellationToken token, Action skipped)
+    private IEnumerable<ScanItem> Read(string path, bool names, bool remote, CancellationToken token, Action skipped,
+        StartupScanRun? startup = null, bool requireReadable = false)
     {
         token.ThrowIfCancellationRequested();
         Interlocked.Increment(ref directoriesRead);
+        startup?.Visit();
         using var iterator = (remote ? Remote.Read(path, token) : NativeDirectory.Read(path, names)).GetEnumerator();
         while (true)
         {
@@ -290,11 +349,17 @@ public sealed class Storage
             catch (Exception e) when (IsReadError(e) || e is HttpRequestException or TaskCanceledException)
             {
                 token.ThrowIfCancellationRequested();
+                if (requireReadable) throw;
                 skipped();
+                startup?.Skip();
                 yield break;
             }
             if (!more) yield break;
-            if (iterator.Current.Redirect) skipped();
+            if (iterator.Current.Redirect)
+            {
+                skipped();
+                startup?.Skip();
+            }
             else yield return iterator.Current;
         }
     }

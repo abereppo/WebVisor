@@ -73,6 +73,7 @@ internal static partial class Program
             string checks = Directory.CreateDirectory(Path.Combine(workspace, "Verificações")).FullName;
             Motor020(checks, path, root, download);
             WebDav020().GetAwaiter().GetResult();
+            StartupChecks(checks, args);
 
             window = new Explorer(storage, prefs, store,
                 () => [new(root, 256L << 30, 18L << 30), new("Z:\\", 1000L << 30, 448L << 30)]);

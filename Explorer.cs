@@ -47,11 +47,22 @@ public sealed partial class Explorer : Window
     private Brush comfortable = Brushes.DodgerBlue, low = Brushes.Gold, critical = Brushes.IndianRed;
 
     public Explorer(Storage storage, Preferences preferences, PreferenceStore store,
-        Func<IReadOnlyList<Volume>>? drives = null)
+        Func<IReadOnlyList<Volume>>? drives = null) : this(storage, preferences, store, null, drives) { }
+
+    internal Explorer(Storage storage, Preferences preferences, PreferenceStore store,
+        StartupScanResult? startup, Func<IReadOnlyList<Volume>>? drives)
     {
         this.storage = storage;
         this.preferences = preferences;
         this.store = store;
+        if (startup is not null)
+        {
+            current = startup.Path;
+            snapshot = startup.Snapshot;
+            preferences.Configured = true;
+            if (!preferences.Drives.Any(path => Storage.SameTarget(path, startup.Path)))
+                preferences.Drives.Add(startup.Path);
+        }
         if (drives is not null) knownDrives = drives();
         Title = "WherePath";
         Width = 1264;
