@@ -89,7 +89,7 @@ public sealed class Storage
     private static readonly ScanFilter DefaultFilter = new();
     private readonly object cacheLock = new();
     private readonly Dictionary<(string Path, ScanFilter Filter), Totals> cache = [];
-    private Dictionary<string, Totals>? startupTotals;
+    private StartupIndex? startupIndex;
     private long generation;
     private long directoriesRead;
     public long DirectoriesRead => Interlocked.Read(ref directoriesRead);
@@ -135,7 +135,7 @@ public sealed class Storage
 
     public void Invalidate()
     {
-        lock (cacheLock) { generation++; cache.Clear(); startupTotals = null; }
+        lock (cacheLock) { generation++; cache.Clear(); startupIndex = null; }
     }
 
     public Snapshot Scan(string path, IReadOnlyCollection<string> allowed, CancellationToken token) =>
@@ -149,6 +149,7 @@ public sealed class Storage
     {
         if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal))
             throw new IOException("O disco do Windows não está disponível.");
+        path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
         long version;
         lock (cacheLock) version = generation;
@@ -158,7 +159,7 @@ public sealed class Storage
         lock (cacheLock)
         {
             token.ThrowIfCancellationRequested();
-            if (version == generation) startupTotals = run.TotalsByPath;
+            if (version == generation) startupIndex = new(path, run.TotalsByPath);
         }
         return snapshot;
     }
@@ -176,6 +177,7 @@ public sealed class Storage
         }
         long version;
         lock (cacheLock) version = generation;
+        if (!remote && startup is null && filter == DefaultFilter) path = ResolveStartupPath(path);
         var matches = filter.Compile();
         var folders = new List<Entry>();
         var files = new List<Entry>();
@@ -231,6 +233,21 @@ public sealed class Storage
             Allocated + other.Allocated, Files + other.Files, Skipped + other.Skipped);
     }
 
+    private sealed record StartupIndex(string Root, Dictionary<string, Totals> TotalsByPath);
+
+    private string ResolveStartupPath(string path)
+    {
+        StartupIndex? index;
+        lock (cacheLock) index = startupIndex;
+        if (index is null || !Within(path, index.Root)) return path;
+
+        string fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        if (fullPath == index.Root || index.TotalsByPath.ContainsKey(fullPath)) return fullPath;
+        string? normalized = NativeDirectory.NormalizedLocalPath(fullPath);
+        return normalized is not null && (normalized == index.Root || index.TotalsByPath.ContainsKey(normalized))
+            ? normalized : path;
+    }
+
     private sealed class StartupScanRun(Action<StartupScanProgress> progress)
     {
         private readonly Stopwatch elapsed = Stopwatch.StartNew();
@@ -241,7 +258,7 @@ public sealed class Storage
         public void Visit()
         {
             visited++;
-            Report();
+            Report(force: visited == 1);
         }
 
         public void Skip() => skipped++;
@@ -316,7 +333,7 @@ public sealed class Storage
         {
             if (version == generation)
             {
-                if (filter == DefaultFilter && startupTotals is not null && startupTotals.TryGetValue(path, out totals))
+                if (filter == DefaultFilter && startupIndex is not null && startupIndex.TotalsByPath.TryGetValue(path, out totals))
                     return true;
                 return cache.TryGetValue((path, filter), out totals);
             }

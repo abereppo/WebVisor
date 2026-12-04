@@ -10,20 +10,27 @@ public partial class App : Application
         base.OnStartup(e);
         var storage = new Storage();
         var loading = new StartupWindow(SystemVolumePath(Environment.SystemDirectory), storage.WarmUp);
-        MainWindow = loading;
+        await OpenExplorer(this, loading, storage, new(), e.Args);
+    }
+
+    internal static async Task OpenExplorer(Application application, StartupWindow loading, Storage storage,
+        PreferenceStore store, string[] args)
+    {
+        application.MainWindow = loading;
         loading.Show();
-        var startup = await loading.Completion;
+        var startup = await loading.Completion.ConfigureAwait(false);
         if (startup is null) return;
 
-        var store = new PreferenceStore();
-        var explorer = new Explorer(storage, store.Load(), store, startup, null);
-        MainWindow = explorer;
-        if (e.Args is ["--scan", string path])
+        await application.Dispatcher.InvokeAsync(() =>
         {
-            explorer.Loaded += (_, _) => explorer.AuthorizeAndOpen(path);
-        }
-        explorer.Show();
-        loading.Close();
+            if (!loading.IsVisible) return;
+            var explorer = new Explorer(storage, store.Load(), store, startup, null);
+            application.MainWindow = explorer;
+            if (args is ["--scan", string path])
+                explorer.Loaded += (_, _) => explorer.AuthorizeAndOpen(path);
+            explorer.Show();
+            loading.Close();
+        });
     }
 
     internal static string SystemVolumePath(string systemDirectory) => Path.GetPathRoot(systemDirectory) ?? "";

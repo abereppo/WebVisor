@@ -4,9 +4,11 @@ Gerenciador de armazenamento para Windows que mostra o que ocupa espaço, permit
 
 ## Prévia do redesenho
 
-A primeira etapa prepara a navegação na abertura. Cada sessão começa com uma tela que conta as pastas visitadas e os itens ignorados enquanto o WherePath lê o disco onde o Windows está instalado. Ao terminar, o explorador abre nesse disco com os totais disponíveis. Se uma pasta estiver inacessível, os dados disponíveis aparecem com aviso de leitura parcial. Se a raiz falhar, a tela oferece **Tentar novamente** e **Sair**.
+A primeira etapa prepara a navegação na abertura. Cada sessão começa com uma tela que conta as pastas visitadas e os itens ignorados enquanto o WherePath lê o disco onde o Windows está instalado. Ao terminar, o explorador abre nesse disco com os totais disponíveis. Se uma pasta estiver inacessível, os dados disponíveis aparecem com um aviso acima da visualização, inclusive com o painel de detalhes oculto. Se a raiz falhar, a tela oferece **Tentar novamente** e **Sair**.
 
 Os totais das pastas ficam em memória durante a sessão. Ao navegar sem filtros pelo disco já lido, o WherePath lista apenas o nível atual e recupera os totais dos descendentes. **Atualizar** descarta os totais guardados. Use **Cancelar** na tela inicial para sair durante a leitura. A seleção de outros discos e fontes permanece nas configurações.
+
+A verificação usa uma fonte sintética e cobre o carregamento, os totais na abertura, o clique na Teia, a reutilização de totais com variação de maiúsculas e minúsculas no caminho, a leitura parcial, nova tentativa e cancelamento.
 
 ## Alfa 0.2.0
 
