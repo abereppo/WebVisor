@@ -172,11 +172,14 @@ public sealed partial class Explorer
     {
         if (treeSlot is null) return;
         long version = storage.ReadVersion;
-        bool sameTree = treeReadVersion == version && folderTree is not null && current is not null && treeRoot is not null &&
-            (navigatorRoot is null || !Storage.SameTarget(current, navigatorRoot) || Storage.SameTarget(treeRoot, navigatorRoot)) &&
+        bool pinnedTree = treeRoot is not null && AtNavigatorRoot(treeRoot);
+        bool sameTree = (treeReadVersion == version || pinnedTree) && folderTree is not null &&
+            current is not null && treeRoot is not null && (pinnedTree || !AtNavigatorRoot(current)) &&
             Storage.Allowed(treeRoot, preferences.Drives) && FindBranch(folderTree.Items, current) is not null;
         string? root = sameTree ? treeRoot : current;
-        if (folderTree is null || root != treeRoot || treeReadVersion != version || treeFilter != filter ||
+        bool reloadTree = treeReadVersion != version && !(pinnedTree && sameTree);
+        treeReadVersion = version;
+        if (folderTree is null || root != treeRoot || reloadTree || treeFilter != filter ||
             !treeScopes.SequenceEqual(preferences.Drives))
         {
             folderTreeRead?.Cancel();
@@ -184,7 +187,6 @@ public sealed partial class Explorer
             folderTreeRead = new();
             treeRoot = root;
             treeFilter = filter;
-            treeReadVersion = version;
             treeScopes = preferences.Drives.ToArray();
             folderTree = new TreeView { BorderThickness = new Thickness(0) };
             AutomationProperties.SetName(folderTree, "Árvore de pastas");
@@ -302,6 +304,7 @@ public sealed partial class Explorer
         }
         var allowed = preferences.Drives.ToArray();
         ScanFilter selectedFilter = filter;
+        long version = storage.ReadVersion;
         item.Reading = true;
         Snapshot? listing = null;
         try
@@ -319,7 +322,7 @@ public sealed partial class Explorer
             await Dispatcher.InvokeAsync(() =>
             {
                 item.Reading = false;
-                if (item.Listing is not null) return;
+                if (item.Listing is not null || version != storage.ReadVersion) return;
                 if (listing is not null) FillBranch(item, listing);
                 else
                 {

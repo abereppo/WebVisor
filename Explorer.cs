@@ -679,7 +679,8 @@ public sealed partial class Explorer : Window
     private void DrawCenter(Canvas canvas)
     {
         bool canGoUp = current is not null && !AtNavigatorRoot(current);
-        var center = Button(canGoUp ? $"{CurrentName()}\n↑ Voltar" : CurrentName(), Up, true);
+        string caption = current is null ? "Este PC" : canGoUp ? $"{CurrentName()}\n↑ Voltar" : CurrentName();
+        var center = Button(caption, Up, true);
         center.Width = center.Height = 112;
         center.Template = RoundedTemplate(56);
         center.ContentTemplate = CaptionTemplate(TextWrapping.Wrap);
