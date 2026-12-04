@@ -14,6 +14,8 @@ public sealed partial class Explorer
 {
     private const int WebLimit = 20;
     private const double WebCenterSize = 112;
+    private const double WebFocusSeconds = .34;
+    private const double WebRevealSeconds = .23;
     private readonly Stopwatch webClock = new();
     private readonly DispatcherTimer webTimer = new(DispatcherPriority.Render);
     private readonly Dictionary<string, WebNode> webNodes = new(StringComparer.Ordinal);
@@ -27,6 +29,7 @@ public sealed partial class Explorer
     private WebVisit? webFlight;
     private TextBlock? webCaption;
     private double webFlightStart;
+    private double? webRevealReady;
     private double webLastFrame;
     private bool webColors;
     private bool webSizeVisible;
@@ -51,6 +54,7 @@ public sealed partial class Explorer
         public Vector Ambient { get; set; }
         public double Emphasis { get; set; }
         public double Visibility { get; set; } = 1;
+        public double? RevealAt { get; set; }
     }
 
     private sealed record WebVisit(string? Target, Point RelativePosition, double Diameter, Color? Fill);
@@ -101,6 +105,7 @@ public sealed partial class Explorer
                 int slot = 0;
                 while (!occupied.Add(slot)) slot++;
                 node = CreateWebNode(layer, slot);
+                if (webRevealReady is double ready) node.RevealAt = Math.Max(ready, webClock.Elapsed.TotalSeconds);
                 webNodes.Add(mark.Key, node);
             }
             node.Mark = mark;
@@ -154,6 +159,7 @@ public sealed partial class Explorer
         {
             webFlight = visit;
             webFlightStart = webClock.Elapsed.TotalSeconds;
+            webRevealReady = webFlightStart + WebFocusSeconds;
             if (visit.Fill is Color color && panel is SolidColorBrush) webRoot.Dot.Background = new SolidColorBrush(color);
         }
         webVisit = null;
@@ -315,20 +321,18 @@ public sealed partial class Explorer
         }
 
         Position(root, drag?.Node == root ? response : response * .18);
-        double reveal = 1;
         double rootScale = 1;
         if (webFlight is WebVisit flight)
         {
-            double progress = Math.Clamp((time - webFlightStart) / .34, 0, 1);
+            double progress = Math.Clamp((time - webFlightStart) / WebFocusSeconds, 0, 1);
             double travel = SmoothStep(progress);
             var origin = new Point(flight.RelativePosition.X * layer.Width, flight.RelativePosition.Y * layer.Height);
             root.Position = origin + (root.Anchor - origin) * travel;
             rootScale = flight.Diameter / WebCenterSize * (1 - travel) + travel;
-            reveal = SmoothStep(Math.Clamp((time - webFlightStart - .16) / .28, 0, 1));
             if (root.Dot.Background is SolidColorBrush { IsFrozen: false } fill &&
                 flight.Fill is Color start && panel is SolidColorBrush target)
                 fill.Color = start + (target.Color - start) * (float)travel;
-            if (reveal >= 1) { webFlight = null; root.Dot.Background = panel; }
+            if (progress >= 1) { webFlight = null; root.Dot.Background = panel; }
         }
         PlaceWebNode(root, rootScale);
 
@@ -344,6 +348,13 @@ public sealed partial class Explorer
                 node.Ambient = Settle(node.Ambient, drift, ease);
             }
             node.Position += node.Ambient;
+            double reveal = 1;
+            if (node.RevealAt is double entry)
+            {
+                reveal = SmoothStep(Math.Clamp((time - entry) / WebRevealSeconds, 0, 1));
+                if (reveal >= 1) node.RevealAt = null;
+                else moving = true;
+            }
             if (reveal < 1) node.Position = root.Position + (node.Position - root.Position) * reveal;
             bool active = node == webHover;
             double opacity = webHover is null || active ? 1 : .32;
@@ -352,6 +363,7 @@ public sealed partial class Explorer
             moving |= node.Emphasis != (active ? 1 : 0) || node.Visibility != opacity;
             node.View.Opacity = node.Visibility * reveal;
             node.View.IsHitTestVisible = reveal > .57;
+            if (node.Dot.IsEnabled != node.View.IsHitTestVisible) node.Dot.IsEnabled = node.View.IsHitTestVisible;
             PlaceWebNode(node, 1 + .13 * node.Emphasis);
             var line = node.Link!;
             line.X1 = root.Position.X;
@@ -416,6 +428,7 @@ public sealed partial class Explorer
         webRoot = webHover = null;
         webCaption = null;
         webFlight = null;
+        webRevealReady = null;
         webNodes.Clear();
         webClock.Reset();
         webLastFrame = 0;
