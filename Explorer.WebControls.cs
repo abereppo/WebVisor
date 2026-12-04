@@ -105,6 +105,13 @@ public sealed partial class Explorer
         webHover = null;
         if (webFlight is not null && webRoot is not null) webRoot.Pull = webRoot.Position - webRoot.Anchor;
         webFlight = null;
+        webRevealReady = null;
+        foreach (var node in webNodes.Values)
+        {
+            if (node.RevealAt is null) continue;
+            node.Pull = node.Position - node.Anchor - node.Ambient;
+            node.RevealAt = null;
+        }
         if (webRoot is not null) webRoot.Dot.Background = panel;
         TickWeb();
     }

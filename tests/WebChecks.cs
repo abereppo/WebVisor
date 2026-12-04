@@ -21,6 +21,8 @@ internal static partial class Program
         File.WriteAllBytes(Path.Combine(nested, "volume.bin"), new byte[9500]);
         File.WriteAllBytes(Path.Combine(small, "menor.bin"), new byte[500]);
         File.WriteAllBytes(Path.Combine(medium, "medio.bin"), new byte[1900]);
+        for (int index = 0; index < 18; index++) Directory.CreateDirectory(Path.Combine(root, $"Vazia {index:00}"));
+        string overflow = Path.Combine(root, "Vazia 17");
         var storage = new Storage();
         var snapshot = storage.WarmUp(root, _ => { }, default);
         var preferences = new Preferences { Drives = [fixture], Motion = "Ativar", Float = false };
@@ -42,11 +44,12 @@ internal static partial class Program
             SetWebField(window, "loading", true);
             SetWebField(window, "snapshot", snapshot with
             {
-                Folders = snapshot.Folders.Select(entry => entry with { Size = entry.Path == small ? 12000 : 0 }).ToArray(),
+                Folders = snapshot.Folders.Select(entry => entry with { Size = entry.Path == overflow ? 12000 : 0 }).ToArray(),
                 Complete = false
             });
             InvokeWeb(window, "UpdateExplorer");
-            Require(ReferenceEquals(largeNode, nodes[big]) && WebProperty<Point>(largeNode, "Position") == initial,
+            Require(nodes.Count == 20 && !nodes.Contains(overflow) && ReferenceEquals(largeNode, nodes[big]) &&
+                WebProperty<Point>(largeNode, "Position") == initial,
                 "Lotes parciais mantêm a instância e a posição do nó");
             SetWebField(window, "loading", false);
             SetWebField(window, "snapshot", snapshot);
@@ -69,17 +72,22 @@ internal static partial class Program
             var rootBefore = WebProperty<Point>(center, "Position");
             Vector towardsCenter = rootBefore - from;
             towardsCenter.Normalize();
-            InvokeWeb(window, "ArmWebDrag", largeNode, from);
-            Require(Equals(InvokeWeb(window, "MoveWebDrag", largeNode, from + towardsCenter), false),
+            var layer = (Canvas)WebField(window, "webLayer")!;
+            Point pointer = Mouse.GetPosition(layer);
+            largeView.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent });
+            Require(Equals(InvokeWeb(window, "MoveWebDrag", largeNode, pointer + towardsCenter), false),
                 "Movimento abaixo do limite continua sendo clique");
-            Require(Equals(InvokeWeb(window, "MoveWebDrag", largeNode, from + towardsCenter * 60), true),
+            Require(Equals(InvokeWeb(window, "MoveWebDrag", largeNode, pointer + towardsCenter * 60), true),
                 "Movimento acima do limite passa a ser arrasto");
             WaitFor(() => (WebProperty<Point>(center, "Position") - rootBefore).Length > 2);
             var dragged = WebProperty<Point>(largeNode, "Position");
             Require((dragged - from).Length > 50 && Math.Abs(line.X2 - dragged.X) < .1 && Math.Abs(line.Y2 - dragged.Y) < .1,
                 "O nó acompanha o arrasto com a conexão presa à posição visual");
-            Require(Equals(InvokeWeb(window, "ReleaseWebGrab"), true), "Soltar arrasto consome a navegação por clique");
-            InvokeWeb(window, "TickWeb");
+            var release = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent };
+            largeView.RaiseEvent(release);
+            Require(release.Handled && WebField(window, "webGrab") is null, "Soltar o arrasto consome o evento antes do clique");
             WaitFor(() => (WebProperty<Point>(largeNode, "Position") - from).Length < 1);
             InvokeWeb(window, "ArmWebDrag", center, rootBefore);
             Require(Equals(InvokeWeb(window, "MoveWebDrag", center, rootBefore + new Vector(28, 25)), true), "O centro também pode ser arrastado");
@@ -95,6 +103,10 @@ internal static partial class Program
             Require(largeButton.Background == (Brush)WebField(window, "critical")! &&
                 mediumButton.Background == (Brush)WebField(window, "low")! &&
                 smallButton.Background == (Brush)WebField(window, "comfortable")!, "Cores representam a participação por tamanho lógico");
+            Click(OpenNavigatorPopup(window, "Opções da Teia"), "Desativar cores informativas");
+            Require(largeButton.Background == (Brush)WebField(window, "accent")! &&
+                smallButton.Background == largeButton.Background && mediumButton.Background == largeButton.Background,
+                "Desativar restaura o destaque único do tema");
             Click(OpenNavigatorPopup(window, "Opções da Teia"), "Tamanho de exibição");
             var slider = Find<Slider>(window, s => s.IsVisible && AutomationProperties.GetName(s) == "Tamanho de exibição");
             var zoom = (ScaleTransform)WebField(window, "webZoom")!;
@@ -112,13 +124,19 @@ internal static partial class Program
             var start = WebProperty<Point>(largeNode, "Position");
             var graph = (Canvas)WebField(window, "webLayer")!;
             largeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            WaitFor(() => WebField(window, "webFlight") is not null);
+            WaitFor(() => WebField(window, "webFlight") is not null && nodes.Contains(nested));
             var flight = WebField(window, "webFlight")!;
+            var traveling = WebField(window, "webRoot")!;
+            var emerging = WebProperty<StackPanel>(nodes[nested]!, "View");
+            var newDot = WebProperty<Button>(nodes[nested]!, "Dot");
             Point origin = WebProperty<Point>(flight, "RelativePosition");
             Require(Math.Abs(origin.X * graph.Width - start.X) < 1 && Math.Abs(origin.Y * graph.Height - start.Y) < 1,
                 "A transição parte da última posição visual do nó clicado");
+            Require((WebProperty<Point>(traveling, "Position") - WebProperty<Point>(traveling, "Anchor")).Length > 1 &&
+                emerging.Opacity == 0 && !emerging.IsHitTestVisible && !newDot.IsEnabled,
+                "O centro se move antes de revelar os filhos");
             WaitFor(() => WebField(window, "webFlight") is null && Elements<Button>(window).Any(b => Equals(b.Content, "Grande\n↑ Voltar")) &&
-                Elements<Button>(window).Any(b => AutomationProperties.GetName(b) == "Dentro"));
+                emerging.IsHitTestVisible && newDot.IsEnabled && emerging.Opacity > .99);
             Click(window, "Grande\n↑ Voltar");
             WaitFor(() => Elements<Button>(window).Any(b => AutomationProperties.GetName(b) == "Grande"));
             Console.WriteLine("PASS TEIA-FOCO");
