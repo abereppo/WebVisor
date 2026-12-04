@@ -129,12 +129,12 @@ internal static partial class Program
             double expandedWidth = graphic.ActualWidth;
             Find<Button>(window, b => AutomationProperties.GetName(b) == "Recolher árvore")
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Require(tree.IsVisible && DependencyPropertyHelper.GetValueSource(drawer, FrameworkElement.WidthProperty).IsAnimated,
+            Require(tree.IsVisible && drawer.HasAnimatedProperties,
                 "Painel começa a recolher com animação de largura");
             WaitFor(() => !tree.IsVisible && graphic.ActualWidth > expandedWidth + 200);
             Find<Button>(window, b => AutomationProperties.GetName(b) == "Mostrar árvore")
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Require(DependencyPropertyHelper.GetValueSource(drawer, FrameworkElement.WidthProperty).IsAnimated,
+            Require(drawer.HasAnimatedProperties,
                 "Painel começa a reabrir com animação de largura");
             WaitFor(() => tree.IsVisible && Math.Abs(graphic.ActualWidth - expandedWidth) < 1);
             Require(branch.IsExpanded, "Fechar e reabrir preservam a expansão");
