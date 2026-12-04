@@ -1,0 +1,204 @@
+using System.IO;
+using System.Diagnostics;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using WherePath;
+
+internal static partial class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        string workspace = Directory.CreateTempSubdirectory("WherePath-check-").FullName;
+        string path = Directory.CreateDirectory(Path.Combine(workspace, "Downloads")).FullName;
+        string child = Directory.CreateDirectory(Path.Combine(path, "Subpasta")).FullName;
+        string download = Path.Combine(path, "download.pdf");
+        string root = Path.GetPathRoot(path)!;
+        File.WriteAllBytes(download, new byte[128]);
+        File.WriteAllBytes(Path.Combine(child, "nested.txt"), new byte[2048]);
+        File.WriteAllText(download + ":Zone.Identifier",
+            "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://cdn.example.org/report.pdf\r\nReferrerUrl=https://example.org/reports\r\n");
+        var storage = new Storage();
+        string settingsPath = Path.Combine(path, "preferences.json");
+        var store = new PreferenceStore(settingsPath);
+        var prefs = new Preferences { Float = false };
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        Explorer? window = null;
+        try
+        {
+            try { storage.Scan(path, [], default); throw new InvalidOperationException("Leitura fora da seleção."); }
+            catch (UnauthorizedAccessException) { }
+            var snapshot = storage.Scan(path, [root], default);
+            Require(snapshot.Folders.Count == 1 && snapshot.Folders[0].Size == 2048 &&
+                snapshot.Files.Single().Size == 128 && snapshot.Skipped == 0, "Tamanho dos filhos");
+            string junction = Path.Combine(path, "PastaRedirecionada");
+            using (var mklink = Process.Start(new ProcessStartInfo("cmd.exe", "/d /c mklink /J PastaRedirecionada Subpasta")
+            {
+                WorkingDirectory = path, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true
+            })!)
+            {
+                Require(mklink.WaitForExit(5000) && mklink.ExitCode == 0, "Criação de junction de teste");
+            }
+            try
+            {
+                Require(storage.Scan(path, [root], default).Skipped == 1, "Ignora junction durante a enumeração");
+                try { storage.Scan(junction, [root], default); throw new InvalidOperationException("Junction aberta diretamente."); }
+                catch (UnauthorizedAccessException) { }
+                var guard = typeof(Explorer).GetMethod("RequireUnusedDestination", BindingFlags.Static | BindingFlags.NonPublic)!;
+                try { guard.Invoke(null, [junction]); throw new InvalidOperationException("Transferência aceitou destino redirecionado."); }
+                catch (TargetInvocationException error) when (error.InnerException is IOException) { }
+                Console.WriteLine("PASS WP-28 destino redirecionado recusado");
+            }
+            finally { Directory.Delete(junction); }
+            using (var cancel = new CancellationTokenSource())
+            {
+                cancel.Cancel();
+                try { storage.Scan(path, [root], cancel.Token); throw new InvalidOperationException("Sem cancelamento."); }
+                catch (OperationCanceledException) { }
+            }
+            Console.WriteLine("PASS ALFA-02");
+            var origin = Storage.ReadOrigin(download);
+            Require(origin.Download?.Host == "cdn.example.org" && origin.Referrer?.AbsolutePath == "/reports", "Origem e referência");
+            Require(Storage.ReadOrigin(Path.Combine(child, "nested.txt")) == new Origin(null, null), "Origem ausente");
+            File.WriteAllText(download + ":Zone.Identifier", "HostUrl=file:///C:/local.exe");
+            Require(Storage.ReadOrigin(download).Download is null, "Esquema local excluído");
+            File.WriteAllText(download + ":Zone.Identifier",
+                "[ZoneTransfer]\r\nHostUrl=https://cdn.example.org/report.pdf\r\nReferrerUrl=https://example.org/reports\r\n");
+            string checks = Directory.CreateDirectory(Path.Combine(workspace, "Verificações")).FullName;
+            Motor020(checks, path, root, download);
+            WebDav020().GetAwaiter().GetResult();
+
+            window = new Explorer(storage, prefs, store,
+                () => [new(root, 256L << 30, 18L << 30), new("Z:\\", 1000L << 30, 448L << 30)]);
+            window.Show();
+            Pump();
+            Require(Find<TextBlock>(window, x => x.Text == "Escolha os discos que o WherePath pode ler") != null,
+                "Primeira abertura pede escolha");
+            var first = Find<CheckBox>(window, x => x.Content is string s && s.StartsWith($"Disco {root.TrimEnd('\\')}"));
+            Require(first.IsChecked == false, "Nenhuma unidade é pré-selecionada");
+            first.IsChecked = true;
+            Click(window, "Continuar");
+            Require(store.Load().Drives.SequenceEqual([root]) && store.Load().Configured, "Seleção explícita persistida");
+            Capture(window, args, "teia-unidades");
+            Click(window, "Colunas");
+            Capture(window, args, "colunas-unidades");
+            Click(window, "Teia");
+            Console.WriteLine("PASS ALFA-01");
+            var navigate = typeof(Explorer).GetMethod("Navigate", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var opening = (Task)navigate.Invoke(window, [path])!;
+            WaitFor(() => opening.IsCompleted);
+            opening.GetAwaiter().GetResult();
+            WaitFor(() => Elements<Button>(window).Any(b => AutomationProperties.GetName(b) == "Subpasta"));
+            string folderTitle = Path.GetFileName(path);
+            Require(Elements<TextBlock>(window).Any(t => t.Text == folderTitle), "Título da pasta");
+            var list = Elements<ListBox>(window).Single();
+            list.SelectedItem = list.Items.Cast<object>().Single(item => item.ToString()!.Contains("download.pdf"));
+            Pump();
+            WaitFor(() => Elements<Button>(window).Any(b => Equals(b.Content, "Página: example.org")));
+            Require(Elements<Button>(window).Any(b => Equals(b.Content, "Página: example.org")) &&
+                Elements<Button>(window).Any(b => Equals(b.Content, "Download: cdn.example.org")), "Detalhes de origem na interface");
+            Console.WriteLine("PASS ALFA-03");
+            Console.WriteLine("PASS WP-32");
+            Capture(window, args, "teia");
+            Click(window, "Colunas");
+            Require(Elements<TextBlock>(window).Any(t => t.Text == folderTitle) &&
+                Elements<TextBlock>(window).Any(t => t.Text == "Espaço ocupado por pasta") &&
+                Elements<ListBox>(window).Single().Items.Count >= 2 &&
+                Elements<Button>(window).Any(b => Equals(b.Content, "Página: example.org")), "Colunas mantêm pasta, lista e detalhes");
+            Capture(window, args, "colunas");
+            Console.WriteLine("PASS WP-20");
+            Click(window, "Árvore");
+            Require(Elements<TreeView>(window).Any(), "Árvore acessível como alternativa de navegação");
+            Capture(window, args, "arvore");
+            Click(window, "Mapa");
+            Require(Elements<TextBlock>(window).Any(x => x.Text == "Mapa de armazenamento"), "Treemap acessível");
+            Capture(window, args, "mapa");
+            Console.WriteLine("PASS WP-24");
+            Click(window, "Teia");
+            Find<Button>(window, x => AutomationProperties.GetName(x) == "Subpasta")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(() => Elements<Button>(window).Any(b => Equals(b.Content, "Subpasta\n↑ Voltar")));
+            Click(window, "Subpasta\n↑ Voltar");
+            WaitFor(() => Elements<Button>(window).Any(b => Equals(b.Content, folderTitle + "\n↑ Voltar")));
+            Console.WriteLine("PASS ALFA-04");
+            Console.WriteLine("PASS ALFA-05");
+            Click(window, "Configurações");
+            Click(window, "Alto contraste");
+            Capture(window, args, "aparencia");
+            Picker020(window, store, args);
+            Click(window, "Acessibilidade");
+            Find<ComboBox>(window, x => AutomationProperties.GetName(x) == "Tamanho do texto").SelectedItem = "115%";
+            Pump();
+            Find<ComboBox>(window, x => AutomationProperties.GetName(x) == "Reduzir movimento").SelectedItem = "Reduzir";
+            Capture(window, args, "acessibilidade");
+            Click(window, "Permissões");
+            Capture(window, args, "permissoes");
+            var saved = store.Load();
+            Require(saved.Theme == "Alto contraste" && saved.Motion == "Reduzir" &&
+                saved.TextScale == 1.15 && saved.Drives.SequenceEqual([root]), "Configurações persistidas");
+            Console.WriteLine("PASS ALFA-06");
+            return 0;
+        }
+        finally
+        {
+            window?.Close();
+            app.Shutdown();
+            if (Path.GetDirectoryName(workspace) == Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())) &&
+                Path.GetFileName(workspace).StartsWith("WherePath-check-", StringComparison.Ordinal))
+                Directory.Delete(workspace, true);
+        }
+    }
+
+    private static void Capture(Window window, string[] args, string name)
+    {
+        if (args.Length == 0) return;
+        Directory.CreateDirectory(args[0]);
+        window.UpdateLayout();
+        var bitmap = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(window);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = File.Create(Path.Combine(args[0], name + ".png"));
+        encoder.Save(stream);
+    }
+
+    private static void Click(DependencyObject window, string caption)
+    {
+        Find<Button>(window, x => Equals(x.Content, caption)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Pump();
+    }
+
+    private static void WaitFor(Func<bool> condition)
+    {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition() && timer.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            Pump();
+            Thread.Sleep(10);
+        }
+        Require(condition(), "Navegação não concluiu");
+    }
+
+    private static void Pump() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+
+    private static T Find<T>(DependencyObject root, Func<T, bool> condition) where T : DependencyObject =>
+        Elements<T>(root).First(condition);
+
+    private static IEnumerable<T> Elements<T>(DependencyObject root) where T : DependencyObject
+    {
+        if (root is T element) yield return element;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            foreach (var child in Elements<T>(VisualTreeHelper.GetChild(root, i))) yield return child;
+    }
+
+    private static void Require(bool value, string behavior)
+    {
+        if (!value) throw new InvalidOperationException(behavior);
+    }
+}
