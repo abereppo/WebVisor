@@ -218,21 +218,36 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="MenuItem">
-                    <Border x:Name="Item" Background="Transparent" CornerRadius="6" Padding="7,5,9,5">
-                        <DockPanel TextElement.Foreground="{TemplateBinding Foreground}">
-                            <Grid DockPanel.Dock="Left" Width="17">
-                                <Path x:Name="Check" Visibility="Collapsed" Data="M1,6 L4,9 10,2"
-                                      Stroke="{TemplateBinding Foreground}" StrokeThickness="1.4"
+                    <Grid>
+                        <Border x:Name="Item" Background="Transparent" CornerRadius="6" Padding="7,5,9,5">
+                            <DockPanel TextElement.Foreground="{TemplateBinding Foreground}">
+                                <Grid DockPanel.Dock="Left" Width="17">
+                                    <Path x:Name="Check" Visibility="Collapsed" Data="M1,6 L4,9 10,2"
+                                          Stroke="{TemplateBinding Foreground}" StrokeThickness="1.4"
+                                          VerticalAlignment="Center" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                </Grid>
+                                <Path x:Name="More" DockPanel.Dock="Right" Visibility="Collapsed" Data="M2,1 L6,5 2,9"
+                                      Stroke="{TemplateBinding Foreground}" StrokeThickness="1.4" Margin="12,0,0,0"
                                       VerticalAlignment="Center" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                            </Grid>
-                            <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True"/>
-                        </DockPanel>
-                    </Border>
+                                <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                            </DockPanel>
+                        </Border>
+                        <Popup x:Name="PART_Popup" Placement="Right" AllowsTransparency="True" Focusable="False"
+                               IsOpen="{TemplateBinding IsSubmenuOpen}">
+                            <Border Background="{DynamicResource WpPanel}" BorderBrush="{DynamicResource WpBorder}"
+                                    BorderThickness="1" CornerRadius="8" Padding="4">
+                                <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto" Focusable="False">
+                                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                                </ScrollViewer>
+                            </Border>
+                        </Popup>
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsHighlighted" Value="True">
                             <Setter TargetName="Item" Property="Background" Value="{DynamicResource WpSurface}"/>
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True"><Setter TargetName="Check" Property="Visibility" Value="Visible"/></Trigger>
+                        <Trigger Property="HasItems" Value="True"><Setter TargetName="More" Property="Visibility" Value="Visible"/></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Item" Property="Opacity" Value=".48"/></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

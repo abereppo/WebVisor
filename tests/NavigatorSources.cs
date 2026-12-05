@@ -103,12 +103,8 @@ internal static partial class Program
             window.AuthorizeAndOpen(last);
             WaitFor(() => Elements<TextBlock>(window).Any(label => label.Text == "Z-final") &&
                 Elements<ListBox>(window).Any(list => AutomationProperties.GetName(list) == "Guia de subpastas da Teia" && list.Items.Count == 0));
-            var more = Find<Button>(window, b => Equals(b.Content, "Mais"));
-            more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            more.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Atualizar leitura"))
-                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            more.ContextMenu.IsOpen = false;
-            WaitFor(() => Elements<Button>(window).Any(button => Equals(button.Content, "Atualizar")));
+            ChooseViewOption(window, "Atualizar leitura");
+            WaitFor(() => !Elements<Button>(window).Any(button => button.IsVisible && Equals(button.Content, "Cancelar leitura")));
             Require(Equals(Elements<TreeView>(window).Single().Items.OfType<TreeViewItem>().Single().Tag, root),
                 "Atualizar uma subpasta conserva a raiz escolhida no formulário");
             Console.WriteLine("PASS FONTE-ARVORE-GUIA");
@@ -129,5 +125,21 @@ internal static partial class Program
         Find<Button>(element, button => AutomationProperties.GetName(button) == name)
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Pump();
+    }
+
+    private static void ChooseViewOption(Explorer window, string caption)
+    {
+        var menu = ViewOptionsMenu(window);
+        menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, caption)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.IsOpen = false;
+        Pump();
+    }
+
+    private static ContextMenu ViewOptionsMenu(Explorer window)
+    {
+        var more = Find<Button>(window, button => AutomationProperties.GetName(button) == "Opções da visualização");
+        more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Pump();
+        return more.ContextMenu;
     }
 }

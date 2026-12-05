@@ -18,25 +18,6 @@ namespace WherePath;
 
 public sealed partial class Explorer
 {
-    private FrameworkElement CommandBar()
-    {
-        var commands = new WrapPanel { Margin = new Thickness(0, 0, 0, 9) };
-        AddButton(commands, "Abrir pasta", AddFolderSourceAndOpen);
-        AddButton(commands, "Filtrar", EditFilter, filter != new ScanFilter());
-        string[] metrics = ["Tamanho", "Alocado", "Arquivos", "% do total"];
-        commands.Children.Add(Choice("Métrica", metrics, MetricName(), text => Change(() =>
-            preferences.Metric = (Metric)Array.IndexOf(metrics, text))));
-        AddMenuButton(commands, "Relatório", ReportMenu);
-        AddMenuButton(commands, "Mais", ExplorerMenu);
-        return commands;
-    }
-
-    private void AddMenuButton(Panel parent, string caption, Func<ContextMenu> menu)
-    {
-        Button? button = null;
-        button = AddButton(parent, caption, () => ShowMenu(button!, menu()));
-    }
-
     private static void ShowMenu(Button target, ContextMenu menu)
     {
         target.ContextMenu = menu;
@@ -48,12 +29,26 @@ public sealed partial class Explorer
     private ContextMenu ExplorerMenu()
     {
         var menu = new ContextMenu();
+        if (ViewMode == "Teia")
+        {
+            MenuAction(menu, WebColorCaption(), ToggleWebColors);
+            MenuAction(menu, "Tamanho de exibição", ToggleWebSize, check: webSizeVisible);
+            menu.Items.Add(new Separator());
+        }
+        MenuAction(menu, DetailsVisible ? "Fechar painel de detalhes" : "Mostrar painel de detalhes", ToggleDetails);
+        MenuAction(menu, "Abrir pasta…", AddFolderSourceAndOpen);
+        MenuAction(menu, "Filtrar…", EditFilter, check: filter != new ScanFilter());
+        var metric = new MenuItem { Header = "Métrica" };
+        foreach (var (value, label) in new[] { (Metric.Logical, "Tamanho"), (Metric.Allocated, "Alocado"),
+            (Metric.Files, "Arquivos"), (Metric.Percentage, "% do total") })
+            MenuAction(metric, label, () => Change(() => preferences.Metric = value), check: preferences.Metric == value);
+        menu.Items.Add(metric);
+        menu.Items.Add(ReportMenu());
+        menu.Items.Add(new Separator());
         MenuAction(menu, "Atualizar leitura", () => { storage.Invalidate(); _ = Navigate(current); }, current is not null);
         MenuAction(menu, "Buscar pasta na árvore", FindFolder, current is not null);
         MenuAction(menu, "Expandir árvore…", ExpandOptions, !treeHidden || ViewMode == "Árvore");
         MenuAction(menu, "Abrir pasta pai", Up, current is not null && !AtNavigatorRoot(current));
-        MenuAction(menu, "Mostrar painel de detalhes", () => Change(() => preferences.Details = !preferences.Details),
-            check: preferences.Details);
         MenuAction(menu, "Colunas de metadados", () => Change(() => preferences.ShowMetadata = !preferences.ShowMetadata),
             check: preferences.ShowMetadata);
         MenuAction(menu, "Ordenar e formatar", ViewOptions);
@@ -81,9 +76,9 @@ public sealed partial class Explorer
         dialog.ShowDialog();
     }
 
-    private ContextMenu ReportMenu()
+    private MenuItem ReportMenu()
     {
-        var report = new ContextMenu();
+        var report = new MenuItem { Header = "Relatórios" };
         MenuAction(report, "Exportar nível atual em PDF", () => _ = SaveReport(false));
         MenuAction(report, "Exportar pasta e subpastas em PDF", () => _ = SaveReport(true), current is not null && !loading);
         MenuAction(report, "Imprimir nível atual", PrintReport);

@@ -13,9 +13,11 @@ namespace WherePath;
 public sealed partial class Explorer
 {
     private const int WebLimit = 20;
-    private const double WebCenterSize = 112;
+    private const double WebCenterSize = 78;
     private const double WebFocusSeconds = .28;
     private const double WebRevealSeconds = .18;
+    private static readonly Vector[] SmallWebLayout =
+        [new(-.16, -.83), new(.79, -.50), new(.83, .54), new(-.76, .43), new(.23, -.26)];
     private readonly Stopwatch webClock = new();
     private readonly DispatcherTimer webTimer = new(DispatcherPriority.Render);
     private readonly Dictionary<string, WebNode> webNodes = new(StringComparer.Ordinal);
@@ -77,7 +79,7 @@ public sealed partial class Explorer
         var layer = webLayer!;
         layer.Width = viewport.ActualWidth;
         layer.Height = viewport.ActualHeight;
-        var center = new Point(layer.Width / 2, layer.Height * .48);
+        var center = new Point(layer.Width / 2, layer.Height * .54);
         webZoom!.CenterX = center.X;
         webZoom.CenterY = center.Y;
 
@@ -120,13 +122,12 @@ public sealed partial class Explorer
         }
 
         double slots = Math.Max(1, occupied.Count == 0 ? 1 : occupied.Max() + 1);
-        double diameter = Math.Clamp(80 - webNodes.Count * 3.6, 20, 72);
+        double diameter = Math.Clamp(43 / Math.Sqrt(webNodes.Count + .32), 10, 34);
         foreach (var node in webNodes.Values)
         {
-            double angle = .26 + node.Slot * Math.Tau / slots + Math.Sin(node.Slot * 1.43) * (.48 / slots);
-            double distance = .69 + (node.Slot * 7 % 11) * .029;
-            node.Anchor = center + new Vector(Math.Max(34, center.X - 54) * Math.Cos(angle) * distance,
-                Math.Max(34, center.Y - 46) * Math.Sin(angle) * distance);
+            var position = WebPosition(node.Slot, (int)slots);
+            node.Anchor = center + new Vector(Math.Max(32, center.X - 62) * position.X,
+                Math.Max(30, Math.Min(center.Y, layer.Height - center.Y) - 40) * position.Y);
             SizeWebNode(node, diameter);
         }
         webRoot!.Anchor = center;
@@ -149,10 +150,10 @@ public sealed partial class Explorer
         webRoot.Dot.Content = current is null ? "Este PC" : canGoUp ? $"{CurrentName()}\n↑ Voltar" : CurrentName();
         webRoot.Dot.ToolTip = current;
         webRoot.Dot.ContentTemplate = CaptionTemplate(TextWrapping.Wrap);
-        webRoot.Dot.Background = panel;
-        webRoot.Dot.Foreground = foreground;
-        webRoot.Dot.BorderBrush = accent;
-        webRoot.Dot.BorderThickness = new Thickness(1.5);
+        webRoot.Dot.Background = webCenterFill;
+        webRoot.Dot.Foreground = ContrastText(webCenterFill);
+        webRoot.Dot.BorderBrush = themeBorder;
+        webRoot.Dot.BorderThickness = new Thickness(1);
         webRoot.Dot.IsEnabled = canGoUp;
         SizeWebNode(webRoot, WebCenterSize);
         webCaption = Label("", 12, muted);
@@ -163,9 +164,19 @@ public sealed partial class Explorer
             webFlight = visit;
             webFlightStart = webClock.Elapsed.TotalSeconds;
             webRevealReady = webFlightStart + WebFocusSeconds;
-            if (visit.Fill is Color color && panel is SolidColorBrush) webRoot.Dot.Background = new SolidColorBrush(color);
+            if (visit.Fill is Color color) webRoot.Dot.Background = new SolidColorBrush(color);
         }
         webVisit = null;
+    }
+
+    private static Vector WebPosition(int slot, int slots)
+    {
+        if (slots == 1) return new Vector(.62, .31);
+        if (slots == 2) return slot == 0 ? new Vector(.64, .34) : new Vector(-.58, -.39);
+        if (slots <= SmallWebLayout.Length) return SmallWebLayout[slot];
+        double angle = .26 + slot * Math.Tau / slots + Math.Sin(slot * 1.43) * (.65 / slots);
+        double distance = .59 + (slot * 7 % 11) * .033;
+        return new Vector(Math.Cos(angle) * distance, Math.Sin(angle) * distance);
     }
 
     private WebNode CreateWebNode(Canvas layer, int slot)
@@ -334,9 +345,9 @@ public sealed partial class Explorer
             root.Position = origin + (root.Anchor - origin) * travel;
             rootScale = flight.Diameter / WebCenterSize * (1 - travel) + travel;
             if (root.Dot.Background is SolidColorBrush { IsFrozen: false } fill &&
-                flight.Fill is Color start && panel is SolidColorBrush target)
+                flight.Fill is Color start && webCenterFill is SolidColorBrush target)
                 fill.Color = start + (target.Color - start) * (float)travel;
-            if (progress >= 1) { webFlight = null; root.Dot.Background = panel; }
+            if (progress >= 1) { webFlight = null; root.Dot.Background = webCenterFill; }
         }
         PlaceWebNode(root, rootScale);
 

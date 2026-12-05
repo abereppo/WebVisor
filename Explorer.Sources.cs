@@ -4,6 +4,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 
 namespace WherePath;
 
@@ -48,7 +49,7 @@ public sealed partial class Explorer
 
     private FrameworkElement FolderToolbar()
     {
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(5, 7, 5, 4) };
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(4, 4, 4, 3) };
         var (disks, diskPopup, choices) = NavigatorDropdown("", "Selecionar disco");
         WindowFrame.SetIcon((Button)disks.Children[0], FrameIcon.Folder, "Selecionar disco");
         var volumes = NavigatorDisks();
@@ -114,6 +115,13 @@ public sealed partial class Explorer
             if (folderTree is not null) ApplyFolderTreeDepth(folderTree.Items);
         });
         WindowFrame.SetIcon(collapse, FrameIcon.Collapse, "Recolher subpastas");
+        foreach (var button in bar.Children.OfType<StackPanel>().Select(option => (Button)option.Children[0]).Append(collapse))
+        {
+            button.Padding = new Thickness(6, 5, 6, 5);
+            button.Margin = new Thickness(1);
+            button.Background = Brushes.Transparent;
+        }
+        if (ViewMode != "Árvore") treeToggle = ToolIcon(bar, FrameIcon.Sidebar, "Recolher árvore", ToggleTree);
         return bar;
     }
 
@@ -157,8 +165,7 @@ public sealed partial class Explorer
 
     private void OpenNavigatorRoot(string path)
     {
-        navigatorRoot = path;
-        _ = Navigate(path);
+        _ = NavigateCore(path, path);
     }
 
     private async Task OpenTypedFolder(Popup popup, TextBox input, Button open, TextBlock state)
