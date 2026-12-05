@@ -446,7 +446,12 @@ public sealed partial class Explorer : Window
         var chart = new Grid();
         chart.Children.Add(canvas);
         if (ViewMode == "Teia") chart.Children.Add(WebSizeControl());
-        var graphicCard = new Border { Background = surface, CornerRadius = new CornerRadius(8), Child = chart };
+        var graphicCard = new Border { Child = chart };
+        if (ViewMode != "Teia")
+        {
+            graphicCard.Background = surface;
+            graphicCard.CornerRadius = new CornerRadius(8);
+        }
         chartCanvas = canvas;
         chartHost = graphicCard;
         canvas.SizeChanged += (_, _) => ResizeChart(canvas);
