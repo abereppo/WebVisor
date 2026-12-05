@@ -7,6 +7,7 @@ using System.Security.Principal;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Media;
 using Microsoft.Win32;
@@ -20,20 +21,22 @@ public sealed partial class Explorer
 {
     private static void ShowMenu(Button target, ContextMenu menu)
     {
+        target.Resources[SystemParameters.MenuPopupAnimationKey] = PopupAnimation.None;
         target.ContextMenu = menu;
         menu.PlacementTarget = target;
-        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.Placement = PlacementMode.Bottom;
         menu.IsOpen = true;
     }
 
     private ContextMenu ExplorerMenu()
     {
         var menu = new ContextMenu();
+        ScrollViewer.SetVerticalScrollBarVisibility(menu, ScrollBarVisibility.Hidden);
         if (ViewMode == "Teia")
         {
             MenuAction(menu, WebColorCaption(), ToggleWebColors);
             MenuAction(menu, "Tamanho de exibição", ToggleWebSize, check: webSizeVisible);
-            menu.Items.Add(new Separator());
+            AddMenuSeparator(menu);
         }
         MenuAction(menu, DetailsVisible ? "Fechar painel de detalhes" : "Mostrar painel de detalhes", ToggleDetails);
         MenuAction(menu, "Abrir pasta…", AddFolderSourceAndOpen);
@@ -44,7 +47,7 @@ public sealed partial class Explorer
             MenuAction(metric, label, () => Change(() => preferences.Metric = value), check: preferences.Metric == value);
         menu.Items.Add(metric);
         menu.Items.Add(ReportMenu());
-        menu.Items.Add(new Separator());
+        AddMenuSeparator(menu);
         MenuAction(menu, "Atualizar leitura", () => { storage.Invalidate(); _ = Navigate(current); }, current is not null);
         MenuAction(menu, "Buscar pasta na árvore", FindFolder, current is not null);
         MenuAction(menu, "Expandir árvore…", ExpandOptions, !treeHidden || ViewMode == "Árvore");
@@ -56,7 +59,7 @@ public sealed partial class Explorer
         MenuAction(menu, "Opções do treemap", MapOptions);
         MenuAction(menu, "Abrir localização no Explorador", () => Reveal(current!), current is not null && !RemoteSources.IsVirtual(current));
         MenuAction(menu, "Nova pasta", NewFolder, current is not null && !RemoteSources.IsVirtual(current));
-        menu.Items.Add(new Separator());
+        AddMenuSeparator(menu);
         MenuAction(menu, "Integração com o Explorador", ToggleShell, check: ShellIntegration.Enabled());
         MenuAction(menu, "Reabrir como administrador", Elevate, !ShellIntegration.IsAdministrator());
         MenuAction(menu, "Licenças", ShowLicenses);
@@ -66,11 +69,12 @@ public sealed partial class Explorer
     private void ShowLicenses()
     {
         var (dialog, body) = Dialog("Licenças");
-        using var stream = typeof(Explorer).Assembly.GetManifestResourceStream("WherePath.licenses.PDFsharp.txt");
-        if (stream is not null)
+        foreach (var (name, resource) in new[] { ("PDFsharp-WPF 6.2.4", "PDFsharp"), ("Cascadia Code", "CascadiaCode") })
         {
+            using var stream = typeof(Explorer).Assembly.GetManifestResourceStream($"WherePath.licenses.{resource}.txt");
+            if (stream is null) continue;
             using var reader = new StreamReader(stream);
-            body.Children.Add(Label("PDFsharp-WPF 6.2.4", 17, foreground, true));
+            body.Children.Add(Label(name, 17, foreground, true));
             body.Children.Add(Label(reader.ReadToEnd(), 12, muted));
         }
         dialog.ShowDialog();
@@ -103,17 +107,20 @@ public sealed partial class Explorer
         {
             if (selection() is Entry entry && !RemoteSources.IsVirtual(entry.Path)) ShellIntegration.Properties(entry.Path);
         });
-        menu.Items.Add(new Separator());
+        AddMenuSeparator(menu);
         MenuAction(menu, "Copiar para…", () => Transfer(selection(), false));
         MenuAction(menu, "Mover para…", () => Transfer(selection(), true));
         MenuAction(menu, "Renomear…", () => Rename(selection()));
         MenuAction(menu, "Enviar à Lixeira…", () => Recycle(selection()));
-        menu.Items.Add(new Separator());
+        AddMenuSeparator(menu);
         MenuAction(menu, "Detalhes da compressão", () => _ = InspectCompression(selection()));
         MenuAction(menu, "Compactar com NTFS…", () => _ = Compress(selection(), true));
         MenuAction(menu, "Descompactar NTFS…", () => _ = Compress(selection(), false));
         return menu;
     }
+
+    private void AddMenuSeparator(ItemsControl menu) =>
+        menu.Items.Add(new Separator { Style = (Style)FindResource("WpMenuSeparatorStyle") });
 
     private static void MenuAction(ItemsControl parent, string title, Action action, bool enabled = true, bool? check = null)
     {
@@ -536,6 +543,7 @@ public sealed partial class Explorer
         body.Children.Add(Label("Preparando relatório…", 15, foreground));
         using var stop = new CancellationTokenSource();
         var cancellation = stop.Token;
+        status.Closing += (_, _) => stop.Cancel();
         status.Closed += (_, _) => stop.Cancel();
         AddButton(body, "Cancelar", status.Close);
         status.Loaded += async (_, _) =>

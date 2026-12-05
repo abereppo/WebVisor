@@ -1,10 +1,14 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Media;
 
 namespace WherePath;
 
 public partial class App : Application
 {
+    public static FontFamily InterfaceFont { get; } =
+        new(new Uri("pack://application:,,,/"), "/WherePath;component/Fonts/#Cascadia Code");
+
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -16,6 +20,9 @@ public partial class App : Application
     internal static async Task OpenExplorer(Application application, StartupWindow loading, Storage storage,
         PreferenceStore store, string[] args)
     {
+        var preferences = store.Load();
+        loading.Motion = preferences.Motion;
+        UiMotion.AnimateWindow(loading, () => UiMotion.Enabled(loading.Motion));
         application.MainWindow = loading;
         loading.Show();
         var startup = await loading.Completion.ConfigureAwait(false);
@@ -24,7 +31,8 @@ public partial class App : Application
         await application.Dispatcher.InvokeAsync(() =>
         {
             if (!loading.IsVisible) return;
-            var explorer = new Explorer(storage, store.Load(), store, startup, null);
+            var explorer = new Explorer(storage, preferences, store, startup, null);
+            UiMotion.AnimateWindow(explorer, () => UiMotion.Enabled(preferences.Motion));
             application.MainWindow = explorer;
             if (args is ["--scan", string path])
                 explorer.Loaded += (_, _) => explorer.AuthorizeAndOpen(path);

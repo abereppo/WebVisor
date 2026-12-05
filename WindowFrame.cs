@@ -1,7 +1,9 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shell;
 using ShapePath = System.Windows.Shapes.Path;
@@ -15,10 +17,10 @@ internal static class WindowFrame
     private static readonly IReadOnlyDictionary<FrameIcon, Geometry> Shapes = new Dictionary<FrameIcon, string>
     {
         [FrameIcon.Sidebar] = "M3,4 H17 V16 H3 Z M8,4 V16",
-        [FrameIcon.Folder] = "M3,6 H9 L11,8 H17 V15 H3 Z",
-        [FrameIcon.FolderAdd] = "M3,6 H9 L11,8 H17 V15 H3 Z M10,9 V14 M7.5,11.5 H12.5",
-        [FrameIcon.Sort] = "M6,16 V4 M3,7 L6,4 9,7 M11,6 H17 M11,10 H15 M11,14 H13",
-        [FrameIcon.Collapse] = "M5,5 L10,9 15,5 M5,15 L10,11 15,15",
+        [FrameIcon.Folder] = "M3,4 H8 L10,6.5 H16 Q17.5,6.5 17.5,8 V15 Q17.5,16.5 16,16.5 H4 Q2.5,16.5 2.5,15 V5.5 Q2.5,4 3,4 Z",
+        [FrameIcon.FolderAdd] = "M3,4 H8 L10,6.5 H16 Q17.5,6.5 17.5,8 V15 Q17.5,16.5 16,16.5 H4 Q2.5,16.5 2.5,15 V5.5 Q2.5,4 3,4 Z M10.5,8.8 V14.3 M7.75,11.55 H13.25",
+        [FrameIcon.Sort] = "M6,17 V3.5 M2.8,7 L6,3.5 9.2,7 M11,6 H17 M11,10 H15.5 M11,14 H14",
+        [FrameIcon.Collapse] = "M6,3 L10,7 14,3 M6,17 L10,13 14,17",
         [FrameIcon.Settings] = "M8,3 H12 L13,5 15,5 17,8 16,10 17,12 15,15 13,15 12,17 H8 L7,15 H5 L3,12 4,10 3,8 5,5 H7 Z M10,7 A3,3 0 1 1 9.99,7 Z",
         [FrameIcon.Left] = "M12,5 L7,10 12,15",
         [FrameIcon.Right] = "M8,5 L13,10 8,15",
@@ -76,11 +78,75 @@ internal static class WindowFrame
             CaptionHeight = resizable ? 32 : 36, ResizeBorderThickness = resizable ? new Thickness(5) : new Thickness(0),
             GlassFrameThickness = new Thickness(0), UseAeroCaptionButtons = false
         });
+        if (resizable)
+            window.SourceInitialized += (_, _) =>
+                (PresentationSource.FromVisual(window) as HwndSource)?.AddHook(FitMaximizedWindow);
     }
 
-    public static DockPanel Bar(Window window, Brush fill, Brush text, UIElement? tools = null, bool resizable = false)
+    private static IntPtr FitMaximizedWindow(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        var bar = new DockPanel { Height = resizable ? 32 : 36, Background = fill };
+        const int getMinMaxInfo = 0x0024;
+        if (message != getMinMaxInfo || lParam == IntPtr.Zero || !TryGetMonitorBounds(hwnd, out var screen, out var work))
+            return IntPtr.Zero;
+
+        var area = RelativeWorkArea(screen, work);
+        var limits = Marshal.PtrToStructure<MinMaxInfo>(lParam);
+        limits.MaxPosition = new NativePoint(area.X, area.Y);
+        limits.MaxSize = new NativePoint(area.Width, area.Height);
+        Marshal.StructureToPtr(limits, lParam, false);
+        // Let WPF continue applying the window's minimum and maximum tracking sizes.
+        return IntPtr.Zero;
+    }
+
+    internal static Int32Rect RelativeWorkArea(Int32Rect screen, Int32Rect work) =>
+        new(work.X - screen.X, work.Y - screen.Y, work.Width, work.Height);
+
+    internal static bool TryGetMonitorBounds(IntPtr hwnd, out Int32Rect screen, out Int32Rect work)
+    {
+        const uint nearestMonitor = 2;
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        var monitor = MonitorFromWindow(hwnd, nearestMonitor);
+        bool available = monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info);
+        screen = info.Screen.Bounds;
+        work = info.Work.Bounds;
+        return available;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct NativePoint(int X, int Y);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MinMaxInfo
+    {
+        public NativePoint Reserved, MaxSize, MaxPosition, MinTrack, MaxTrack;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left, Top, Right, Bottom;
+        public readonly Int32Rect Bounds => new(Left, Top, Right - Left, Bottom - Top);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int Size;
+        public NativeRect Screen, Work;
+        public uint Flags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+
+    public static DockPanel Bar(Window window, Brush fill, Brush text, UIElement? tools = null, bool resizable = false,
+        bool showTitle = true)
+    {
+        var bar = new DockPanel { Height = resizable ? 32 : 36, Background = fill, LastChildFill = false };
         var windowButtons = new StackPanel { Orientation = Orientation.Horizontal };
         var hover = new SolidColorBrush(text is SolidColorBrush brush ? Color.FromArgb(30, brush.Color.R, brush.Color.G, brush.Color.B)
             : Color.FromArgb(30, 128, 128, 128));
@@ -114,16 +180,19 @@ internal static class WindowFrame
             void StateChanged(object? sender, EventArgs args) => Sync();
         }
         CaptionButton(FrameIcon.Close, "Fechar janela", () => SystemCommands.CloseWindow(window));
-        var title = new TextBlock { Text = window.Title, Foreground = text, FontSize = 12,
-            FontWeight = FontWeights.SemiBold, Margin = new Thickness(12, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center };
         if (tools is not null)
         {
             WindowChrome.SetIsHitTestVisibleInChrome(tools, true);
             DockPanel.SetDock(tools, Dock.Left);
             bar.Children.Add(tools);
         }
-        DockPanel.SetDock(title, Dock.Left);
-        bar.Children.Add(title);
+        if (showTitle)
+        {
+            var title = new TextBlock { Text = window.Title, Foreground = text, FontSize = 12,
+                FontWeight = FontWeights.SemiBold, Margin = new Thickness(12, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(title, Dock.Left);
+            bar.Children.Add(title);
+        }
         return bar;
     }
 }

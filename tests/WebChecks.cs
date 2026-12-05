@@ -37,9 +37,18 @@ internal static partial class Program
             var largeNode = nodes[big]!;
             var smallNode = nodes[small]!;
             var largeButton = WebProperty<Button>(largeNode, "Dot");
+            Require(largeButton.Template.FindName("NodeFace", largeButton) is System.Windows.Shapes.Ellipse,
+                "Um nó pequeno conserva a forma circular durante a ampliação");
             var smallView = WebProperty<StackPanel>(smallNode, "View");
             var center = WebField(window, "webRoot")!;
             var centerView = WebProperty<StackPanel>(center, "View");
+            var centerScale = WebProperty<ScaleTransform>(center, "Scale");
+            var centerButton = WebProperty<Button>(center, "Dot");
+            centerView.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
+            WaitFor(() => centerScale.ScaleX > 1.07 && smallView.Opacity < .40);
+            Require(centerView.Opacity == 1 && centerButton.Opacity == 1, "O centro cresce sob o cursor sem perder opacidade");
+            centerView.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
+            WaitFor(() => Math.Abs(centerScale.ScaleX - 1) < .005 && smallView.Opacity > .99);
             Point initial = WebProperty<Point>(largeNode, "Position");
             SetWebField(window, "loading", true);
             SetWebField(window, "snapshot", snapshot with
@@ -62,7 +71,7 @@ internal static partial class Program
             var caption = WebProperty<TextBlock>(largeNode, "Caption");
             var line = WebProperty<Line>(largeNode, "Link");
             WaitFor(() => largeScale.ScaleX > 1.10 && smallView.Opacity < .40);
-            Require(centerView.Opacity == 1 && line.StrokeThickness > 1 && line.Stroke == (Brush)WebField(window, "accent")!,
+            Require(centerView.Opacity == 1 && line.RenderTransform.Value.Transform(new Vector(0, 1)).Length > 1 && line.Stroke == (Brush)WebField(window, "accent")!,
                 "O realce usa a cor do tema e mantém o centro visível");
             Require(caption.Foreground == line.Stroke && Math.Abs(caption.TransformToVisual((Canvas)WebField(window, "webLayer")!)
                     .Transform(new Point(10, 0)).X - caption.TransformToVisual((Canvas)WebField(window, "webLayer")!)
@@ -88,7 +97,8 @@ internal static partial class Program
                 "Movimento acima do limite passa a ser arrasto");
             WaitFor(() => (WebProperty<Point>(center, "Position") - rootBefore).Length > 2);
             var dragged = WebProperty<Point>(largeNode, "Position");
-            Require((dragged - from).Length > 50 && Math.Abs(line.X2 - dragged.X) < .1 && Math.Abs(line.Y2 - dragged.Y) < .1,
+            var endpoint = line.RenderTransform.Transform(new Point(line.X2, line.Y2));
+            Require((dragged - from).Length > 50 && (endpoint - dragged).Length < .1,
                 "O nó acompanha o arrasto com a conexão presa à posição visual");
             var release = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
                 { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent };
@@ -119,7 +129,13 @@ internal static partial class Program
                 "Slider tem trilho e cursor temáticos");
             var zoom = (ScaleTransform)WebField(window, "webZoom")!;
             slider.Value = 130;
-            Require(zoom.HasAnimatedProperties, "O zoom usa uma transição animada");
+            WaitFor(() => zoom.ScaleX > 1.01 && zoom.ScaleX < 1.28);
+            double beforeTurn = zoom.ScaleX;
+            slider.Value = 90;
+            Require(zoom.ScaleX >= beforeTurn - .02 && !zoom.HasAnimatedProperties,
+                "Redirecionar o zoom preserva a escala corrente e usa a mesma mola");
+            WaitFor(() => Math.Abs(zoom.ScaleX - .90) < .0005);
+            slider.Value = 130;
             WaitFor(() => Math.Abs(zoom.ScaleX - 1.30) < .001 && Math.Abs(zoom.ScaleY - 1.30) < .001);
             Require(ReferenceEquals(nodes[big], largeNode), "O zoom conserva os nós carregados");
             preferences.Motion = "Reduzir";

@@ -2,7 +2,9 @@
 
 Gerenciador de armazenamento para Windows que mostra o que ocupa espaço, permite explorar pastas em uma interface interativa e revela a origem dos downloads quando disponível.
 
-## Alfa 0.3.0
+## 0.3.0 pré-release
+
+O Gráfico anima a subida das barras ao abrir a visualização ou trocar de pasta e fica alinhado com o painel de conteúdo. Os menus contextuais têm divisórias mais discretas e os rótulos ficam mais perto da borda esquerda. A interface usa Cascadia Code e respeita a preferência de movimento reduzido.
 
 A primeira etapa prepara a navegação na abertura. Cada sessão começa com uma tela que conta as pastas visitadas e os itens ignorados enquanto o WherePath lê o disco onde o Windows está instalado. Ao terminar, o explorador abre nesse disco com os totais disponíveis. Se uma pasta estiver inacessível, os dados disponíveis aparecem com um aviso acima da visualização, inclusive com o painel de detalhes oculto. Se a raiz falhar, a tela oferece **Tentar novamente** e **Sair**.
 
@@ -17,6 +19,8 @@ Os controles acima da árvore permitem selecionar um disco, abrir uma pasta por 
 Na Teia, escolha uma pasta para levá-la ao centro ou arraste um nó para mover as conexões ao redor dele. Ao soltar, os nós se acomodam de volta. Passar o cursor sobre uma pasta amplia o nó e destaca seu vínculo na cor do tema. **Repor posições** volta ao arranjo inicial sem repetir a leitura. Nas opções da visualização, o tamanho muda durante o ajuste do slider. As cores informativas indicam espaço livre no caso de discos e, nas pastas, a participação no tamanho lógico da pasta em foco. As pastas ficam amarelas a partir de 15% e vermelhas a partir de 35%. A preferência de movimento reduzido aplica as mudanças imediatamente.
 
 A engrenagem abre **Configurações** sobre o explorador. **Aparência**, **Acessibilidade** e **Permissões** ficam à esquerda. O botão de fechar, Escape ou um clique no fundo retornam ao mesmo ponto da navegação. A moldura, os botões, os menus, os sliders e as barras de rolagem internas acompanham o tema ativo. Os ícones vetoriais mantêm a forma ao redimensionar a interface.
+
+As animações do explorador usam transformações de renderização e opacidade. Painel lateral, zoom, arrasto e guia usam molas que preservam a velocidade ao mudar de direção. A abertura das pastas usa uma curva Bézier para coordenar a chegada ao centro com a entrada das subpastas. A guia desloca a rolagem nativa para manter a seleção e a virtualização da árvore. **Reduzir movimento** aplica as mudanças de forma imediata.
 
 ## Histórico da alfa 0.2.0
 
@@ -72,4 +76,5 @@ pwsh -File scripts/Verify.ps1 -Portable (Resolve-Path artifacts/alpha/WherePath.
 ```
 
 O PDFsharp-WPF é distribuído sob a [licença MIT](licenses/PDFsharp.txt), também disponível no menu **Mais → Licenças**.
+A prévia tipográfica incorpora [Cascadia Code](https://github.com/microsoft/cascadia-code), distribuída sob a [SIL Open Font License 1.1](licenses/CascadiaCode.txt). A fonte também consta no menu **Mais → Licenças**.
 

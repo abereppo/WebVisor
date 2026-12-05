@@ -100,7 +100,12 @@ public sealed partial class Explorer
 
     private TreeViewItem TreeFile(Entry file)
     {
-        var item = new TreeViewItem { Header = $"{file.Name}   {MeasureLabel(file)}", Tag = file };
+        var item = new TreeViewItem
+        {
+            Header = new TreeCaption(file.Name, MeasureLabel(file)),
+            HeaderTemplate = (DataTemplate)Resources["FolderTreeCaption"],
+            Tag = file
+        };
         item.Selected += (_, e) =>
         {
             if (e.OriginalSource == item) _ = SelectEntry(file);

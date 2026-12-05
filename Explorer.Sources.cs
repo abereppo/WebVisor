@@ -18,20 +18,22 @@ public sealed partial class Explorer
     {
         var host = new StackPanel();
         var popup = new Popup { AllowsTransparency = true, Placement = PlacementMode.Bottom, StaysOpen = false,
-            PopupAnimation = CanMove ? PopupAnimation.Slide : PopupAnimation.None };
+            PopupAnimation = CanMove ? PopupAnimation.Fade : PopupAnimation.None };
         var trigger = AddButton(host, caption, () => popup.IsOpen = !popup.IsOpen);
         AutomationProperties.SetName(trigger, name);
         trigger.ToolTip = name;
         popup.PlacementTarget = trigger;
         var content = new StackPanel { Margin = new Thickness(4) };
-        popup.Child = new Border
+        var card = new Border
         {
             Child = new ScrollViewer { Content = content, MaxHeight = 380, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
             MinWidth = 165, Background = panel, BorderBrush = muted, BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(9)
         };
+        popup.Child = card;
         popup.Opened += (_, _) =>
         {
+            if (CanMove) UiMotion.Slide(card, new Vector(0, -6), new Vector(), UiMotion.SurfaceDuration);
             if (trigger.IsKeyboardFocused && content.Children.OfType<Control>().FirstOrDefault(c => c.Focusable && c.IsEnabled) is { } first)
                 first.Focus();
         };
@@ -121,7 +123,6 @@ public sealed partial class Explorer
             button.Margin = new Thickness(1);
             button.Background = Brushes.Transparent;
         }
-        if (ViewMode != "Árvore") treeToggle = ToolIcon(bar, FrameIcon.Sidebar, "Recolher árvore", ToggleTree);
         return bar;
     }
 
@@ -129,6 +130,7 @@ public sealed partial class Explorer
     {
         var footer = new DockPanel { Margin = new Thickness(5, 7, 5, 7) };
         var setup = Button("", OpenSettings);
+        setup.Background = Brushes.Transparent;
         WindowFrame.SetIcon(setup, FrameIcon.Settings, "Configurações");
         DockPanel.SetDock(setup, Dock.Right);
         footer.Children.Add(setup);
@@ -141,6 +143,7 @@ public sealed partial class Explorer
                 int index = active is null ? (direction > 0 ? -1 : 0) : Array.IndexOf(authorized, active);
                 OpenNavigatorRoot(authorized[(index + direction + authorized.Length) % authorized.Length].Path);
             });
+            arrow.Background = Brushes.Transparent;
             arrow.IsEnabled = authorized.Length > 1 || (authorized.Length == 1 && active is null);
             WindowFrame.SetIcon(arrow, icon, name);
             DockPanel.SetDock(arrow, direction < 0 ? Dock.Left : Dock.Right);
@@ -149,6 +152,7 @@ public sealed partial class Explorer
         string title = active?.Name ?? "Unidades";
         var nameLabel = Label(title, 12, foreground, true);
         nameLabel.VerticalAlignment = VerticalAlignment.Center;
+        nameLabel.TextAlignment = TextAlignment.Center;
         nameLabel.TextWrapping = TextWrapping.NoWrap;
         nameLabel.TextTrimming = TextTrimming.CharacterEllipsis;
         nameLabel.ToolTip = title;
