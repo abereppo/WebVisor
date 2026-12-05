@@ -1,9 +1,9 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 
 namespace WherePath;
 
@@ -16,7 +16,6 @@ public sealed partial class Explorer
     private Grid? settingsOverlay;
     private Brush themeBorder = Brushes.Gray;
     private Brush themeThumb = Brushes.Gray;
-    private Brush webCenterFill = Brushes.White;
     private Brush webNodeFill = Brushes.LightGray;
 
     private void InitializeAppearance()
@@ -42,20 +41,27 @@ public sealed partial class Explorer
         double contrast = preferences.Theme == "Alto contraste" || preferences.Theme == "Sistema" && SystemParameters.HighContrast ? .70 : .20;
         themeBorder = Mix(panel, foreground, contrast);
         themeThumb = Mix(panel, foreground, .46);
-        webCenterFill = Mix(surface, foreground, .89);
         webNodeFill = Mix(foreground, accent, .26);
+        Resources["WpTreeMotion"] = CanMove;
         SetThemeResources(this);
     }
 
     private void SetThemeResources(Window window)
     {
         var resources = window.Resources;
+        resources["WpBackground"] = background;
         resources["WpPanel"] = panel;
         resources["WpSurface"] = surface;
         resources["WpText"] = foreground;
+        resources["WpMuted"] = muted;
+        resources["WpTreeSizeFont"] = 11 * preferences.TextScale;
         resources["WpAccent"] = accent;
         resources["WpBorder"] = themeBorder;
+        resources["WpMenuDivider"] = Mix(panel, themeBorder, .48);
         resources["WpThumb"] = themeThumb;
+        var popupAnimation = CanMove ? PopupAnimation.Fade : PopupAnimation.None;
+        resources["WpPopupAnimation"] = popupAnimation;
+        resources[SystemParameters.MenuPopupAnimationKey] = popupAnimation;
         resources[SystemColors.WindowBrushKey] = surface;
         resources[SystemColors.WindowTextBrushKey] = foreground;
         resources[SystemColors.ControlBrushKey] = panel;
@@ -74,18 +80,26 @@ public sealed partial class Explorer
         return result;
     }
 
-    private void FrameDialog(Window window, UIElement content)
+    private Brush SubtleOutline => Mix(panel, themeBorder, .40);
+
+    private void FrameDialog(Window window, UIElement content, Brush? outline = null)
     {
         window.Content = null;
+        window.FontFamily = FontFamily;
         SetThemeResources(window);
         window.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = ThemeUri });
         WindowFrame.Attach(window, resizable: false);
-        var shell = new DockPanel { Background = window.Background };
-        var bar = WindowFrame.Bar(window, panel, foreground);
+        var shell = new DockPanel { Background = outline is null ? window.Background : Brushes.Transparent };
+        var bar = WindowFrame.Bar(window, outline is null ? panel : Brushes.Transparent, foreground);
         DockPanel.SetDock(bar, Dock.Top);
         shell.Children.Add(bar);
         shell.Children.Add(content);
-        window.Content = shell;
+        window.Content = outline is null ? shell : new Border
+        {
+            Child = shell, Background = window.Background, BorderBrush = outline,
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14)
+        };
+        UiMotion.AnimateWindow(window, () => CanMove);
     }
 
     private void OpenSettings()
@@ -100,8 +114,23 @@ public sealed partial class Explorer
     {
         if (!preferences.Configured || settings is null) return;
         settings = null;
-        if (settingsOverlay is not null) workspace?.Children.Remove(settingsOverlay);
-        settingsOverlay = null;
+        if (settingsOverlay is { } closing && workspace is { } host)
+        {
+            closing.IsHitTestVisible = false;
+            void Remove()
+            {
+                host.Children.Remove(closing);
+                if (ReferenceEquals(settingsOverlay, closing)) settingsOverlay = null;
+            }
+            if (CanMove)
+            {
+                var card = (Border)closing.Children[1];
+                var offset = card.RenderTransform.Value;
+                UiMotion.Slide(card, new Vector(offset.OffsetX, offset.OffsetY), new Vector(0, 7), UiMotion.SurfaceDuration);
+                UiMotion.Fade(closing, closing.Opacity, 0, UiMotion.SurfaceDuration, Remove);
+            }
+            else Remove();
+        }
         if (explorerLayout is null) return;
         explorerLayout.IsEnabled = true;
         Descendants<Button>(explorerLayout).FirstOrDefault(button => button.IsVisible &&
@@ -119,6 +148,7 @@ public sealed partial class Explorer
         backdrop.MouseLeftButtonDown += (_, _) => CloseSettings();
         settingsOverlay.Children.Add(backdrop);
         var body = new Grid();
+        var trim = SubtleOutline;
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(165 * preferences.TextScale) });
         body.ColumnDefinitions.Add(new ColumnDefinition());
         var list = new StackPanel { Margin = new Thickness(12, 12, 12, 12) };
@@ -128,7 +158,7 @@ public sealed partial class Explorer
             item.HorizontalContentAlignment = HorizontalAlignment.Left;
             item.Padding = new Thickness(11, 9, 9, 9);
         }
-        var navigation = new Border { Background = surface, Child = list, BorderBrush = themeBorder,
+        var navigation = new Border { Background = surface, Child = list, BorderBrush = trim,
             BorderThickness = new Thickness(0, 0, 1, 0), CornerRadius = new CornerRadius(0, 0, 0, 13) };
         body.Children.Add(navigation);
         var content = SettingsView(tab);
@@ -150,23 +180,20 @@ public sealed partial class Explorer
         var title = Label("Configurações", 16, foreground, true);
         title.VerticalAlignment = VerticalAlignment.Center;
         header.Children.Add(title);
-        var headerFrame = new Border { Child = header, BorderBrush = themeBorder, BorderThickness = new Thickness(0, 0, 0, 1) };
+        var headerFrame = new Border { Child = header, BorderBrush = trim, BorderThickness = new Thickness(0, 0, 0, 1) };
         DockPanel.SetDock(headerFrame, Dock.Top);
         popin.Children.Add(headerFrame);
         popin.Children.Add(body);
         var card = new Border { Child = popin, MaxWidth = 790, MaxHeight = 580, Margin = new Thickness(34),
-            Background = panel, BorderBrush = themeBorder, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14) };
+            Background = panel, BorderBrush = trim, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14) };
         // Rounded background comes from the frame. Child surfaces leave the corners clear.
         popin.Background = Brushes.Transparent;
         settingsOverlay.Children.Add(card);
         workspace.Children.Add(settingsOverlay);
         if (animate && CanMove)
         {
-            var offset = new TranslateTransform();
-            card.RenderTransform = offset;
-            offset.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(7, 0, TimeSpan.FromMilliseconds(160))
-                { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop });
-            card.BeginAnimation(OpacityProperty, new DoubleAnimation(.4, 1, TimeSpan.FromMilliseconds(160)) { FillBehavior = FillBehavior.Stop });
+            UiMotion.Fade(backdrop, 0, 1, UiMotion.SurfaceDuration);
+            UiMotion.Reveal(card, 7, UiMotion.SurfaceDuration);
         }
         var focused = focusClose && close.IsEnabled ? close : list.Children.OfType<Button>().First(button => Equals(button.Content, tab));
         focused.Dispatcher.InvokeAsync(() => { if (focused.IsVisible) focused.Focus(); }, System.Windows.Threading.DispatcherPriority.Loaded);

@@ -18,17 +18,20 @@ public sealed partial class Explorer
     private const double WebRevealSeconds = .18;
     private static readonly Vector[] SmallWebLayout =
         [new(-.16, -.83), new(.79, -.50), new(.83, .54), new(-.76, .43), new(.23, -.26)];
+    private static readonly ControlTemplate WebDotTemplate = CreateWebDotTemplate();
     private readonly Stopwatch webClock = new();
     private readonly DispatcherTimer webTimer = new(DispatcherPriority.Render);
     private readonly Dictionary<string, WebNode> webNodes = new(StringComparer.Ordinal);
     private Canvas? webViewport;
     private Canvas? webLayer;
     private ScaleTransform? webZoom;
+    private MotionSpring webZoomSpring;
     private WebNode? webRoot;
     private WebNode? webHover;
     private WebGrab? webGrab;
     private WebVisit? webVisit;
     private WebVisit? webFlight;
+    private Border? webFlightTint;
     private TextBlock? webCaption;
     private double webFlightStart;
     private double? webRevealReady;
@@ -55,10 +58,16 @@ public sealed partial class Explorer
         public double Diameter { get; set; }
         public Point Anchor { get; set; }
         public Point Position { get; set; }
-        public Vector Pull { get; set; }
+        public MotionSpring PullX;
+        public MotionSpring PullY;
+        public Vector Pull
+        {
+            get => new(PullX.Value, PullY.Value);
+            set { PullX.Reset(value.X); PullY.Reset(value.Y); }
+        }
         public Vector Ambient { get; set; }
-        public double Emphasis { get; set; }
-        public double Visibility { get; set; } = 1;
+        public MotionSpring Emphasis;
+        public MotionSpring Visibility = new(1);
         public double? RevealAt { get; set; }
     }
 
@@ -70,6 +79,8 @@ public sealed partial class Explorer
         public Point Start { get; } = start;
         public Point Position { get; } = position;
         public Vector Displacement { get; set; }
+        public Vector Velocity { get; set; }
+        public long UpdatedAt { get; set; } = Stopwatch.GetTimestamp();
         public bool Dragging { get; set; }
     }
 
@@ -135,6 +146,7 @@ public sealed partial class Explorer
         webCaption!.Text = marks.Length > WebLimit ? $"Mostrando {WebLimit} itens. Veja todos na lista." :
             marks.Length != 0 ? "" : loading ? "Listando pastas…" : readError ??
             (current is null ? "Selecione unidades em Configurações › Permissões." : "Nenhuma subpasta.");
+        Canvas.SetTop(webCaption, Math.Max(6, layer.Height - 26));
         TickWeb();
     }
 
@@ -143,6 +155,7 @@ public sealed partial class Explorer
         ClearWeb();
         webViewport = viewport;
         webZoom = new ScaleTransform(webSize / 100, webSize / 100);
+        webZoomSpring.Reset(webSize / 100);
         webLayer = new Canvas { RenderTransform = webZoom };
         viewport.Children.Add(webLayer);
         webRoot = CreateWebNode(webLayer, -1);
@@ -150,8 +163,9 @@ public sealed partial class Explorer
         webRoot.Dot.Content = current is null ? "Este PC" : canGoUp ? $"{CurrentName()}\n↑ Voltar" : CurrentName();
         webRoot.Dot.ToolTip = current;
         webRoot.Dot.ContentTemplate = CaptionTemplate(TextWrapping.Wrap);
-        webRoot.Dot.Background = webCenterFill;
-        webRoot.Dot.Foreground = ContrastText(webCenterFill);
+        webRoot.Dot.Padding = new Thickness(6);
+        webRoot.Dot.Background = accent;
+        webRoot.Dot.Foreground = ContrastText(accent);
         webRoot.Dot.BorderBrush = themeBorder;
         webRoot.Dot.BorderThickness = new Thickness(1);
         webRoot.Dot.IsEnabled = canGoUp;
@@ -164,7 +178,16 @@ public sealed partial class Explorer
             webFlight = visit;
             webFlightStart = webClock.Elapsed.TotalSeconds;
             webRevealReady = webFlightStart + WebFocusSeconds;
-            if (visit.Fill is Color color) webRoot.Dot.Background = new SolidColorBrush(color);
+            if (visit.Fill is Color color)
+            {
+                var overlay = new Grid();
+                webRoot.View.Children.Remove(webRoot.Dot);
+                overlay.Children.Add(webRoot.Dot);
+                webFlightTint = new Border { Background = new SolidColorBrush(color), CornerRadius = new CornerRadius(WebCenterSize / 2),
+                    Width = WebCenterSize, Height = WebCenterSize, IsHitTestVisible = false };
+                overlay.Children.Add(webFlightTint);
+                webRoot.View.Children.Add(overlay);
+            }
         }
         webVisit = null;
     }
@@ -182,7 +205,8 @@ public sealed partial class Explorer
     private WebNode CreateWebNode(Canvas layer, int slot)
     {
         bool root = slot < 0;
-        var line = root ? null : new Line { Stroke = muted, StrokeThickness = 1, IsHitTestVisible = false };
+        var line = root ? null : new Line { X2 = 1, Stroke = muted, StrokeThickness = 1, IsHitTestVisible = false,
+            RenderTransform = new MatrixTransform() };
         if (line is not null)
         {
             System.Windows.Controls.Panel.SetZIndex(line, -2);
@@ -191,7 +215,8 @@ public sealed partial class Explorer
         var shift = new TranslateTransform();
         var scale = new ScaleTransform();
         var transforms = new TransformGroup { Children = { scale, shift } };
-        var view = new StackPanel { Width = 122, Background = Brushes.Transparent, RenderTransform = transforms };
+        var view = new StackPanel { Width = root ? WebCenterSize : 122,
+            Background = Brushes.Transparent, RenderTransform = transforms };
         scale.CenterX = view.Width / 2;
         WebNode? node = null;
         var dot = Button("", () =>
@@ -213,13 +238,10 @@ public sealed partial class Explorer
         System.Windows.Controls.Panel.SetZIndex(view, root ? 3 : 1);
         Put(layer, view, 0, 0);
 
-        if (!root)
-        {
-            view.MouseEnter += (_, _) => { if (webGrab?.Dragging != true) HoverWeb(node); };
-            view.MouseLeave += (_, _) => { if (ReferenceEquals(webHover, node) && webGrab?.Dragging != true) HoverWeb(null); };
-            dot.GotKeyboardFocus += (_, _) => HoverWeb(node);
-            dot.LostKeyboardFocus += (_, _) => { if (ReferenceEquals(webHover, node)) HoverWeb(null); };
-        }
+        view.MouseEnter += (_, _) => { if (webGrab?.Dragging != true) HoverWeb(node); };
+        view.MouseLeave += (_, _) => { if (ReferenceEquals(webHover, node) && webGrab?.Dragging != true) HoverWeb(null); };
+        dot.GotKeyboardFocus += (_, _) => HoverWeb(node);
+        dot.LostKeyboardFocus += (_, _) => { if (ReferenceEquals(webHover, node) && !view.IsMouseOver) HoverWeb(null); };
         view.PreviewMouseLeftButtonDown += (_, e) => ArmWebDrag(node, e.GetPosition(layer));
         view.PreviewMouseMove += (_, e) =>
         {
@@ -285,7 +307,13 @@ public sealed partial class Explorer
         double radius = node.Diameter / 2;
         target.X = Math.Clamp(target.X, bounds.Left + radius, Math.Max(bounds.Left + radius, bounds.Right - radius));
         target.Y = Math.Clamp(target.Y, bounds.Top + radius, Math.Max(bounds.Top + radius, bounds.Bottom - radius));
-        grab.Displacement = target - node.Anchor;
+        var displacement = target - node.Anchor;
+        long now = Stopwatch.GetTimestamp();
+        double elapsed = Math.Max(.012, Stopwatch.GetElapsedTime(grab.UpdatedAt, now).TotalSeconds);
+        grab.Velocity = (displacement - grab.Displacement) / elapsed;
+        if (grab.Velocity.Length > 1400) grab.Velocity *= 1400 / grab.Velocity.Length;
+        grab.UpdatedAt = now;
+        grab.Displacement = displacement;
         TickWeb();
         return true;
     }
@@ -295,8 +323,13 @@ public sealed partial class Explorer
         if (webGrab is not WebGrab grab) return false;
         webGrab = null;
         if (!grab.Dragging) return false;
+        if (CanMove && Stopwatch.GetElapsedTime(grab.UpdatedAt).TotalSeconds < .09)
+        {
+            grab.Node.PullX.Reset(grab.Displacement.X, grab.Velocity.X);
+            grab.Node.PullY.Reset(grab.Displacement.Y, grab.Velocity.Y);
+        }
         if (grab.Node.View.IsMouseCaptured) grab.Node.View.ReleaseMouseCapture();
-        webHover = grab.Node.Link is not null && grab.Node.View.IsMouseOver ? grab.Node : null;
+        webHover = grab.Node.View.IsMouseOver ? grab.Node : null;
         return true;
     }
 
@@ -312,7 +345,19 @@ public sealed partial class Explorer
         node.Diameter = diameter;
         node.Scale.CenterY = diameter / 2;
         node.Dot.Width = node.Dot.Height = diameter;
-        node.Dot.Template = RoundedTemplate(diameter / 2);
+        node.Dot.Template = node.Link is null ? RoundedTemplate(diameter / 2, dimOnHover: false) : WebDotTemplate;
+    }
+
+    private static ControlTemplate CreateWebDotTemplate()
+    {
+        var shape = new FrameworkElementFactory(typeof(Ellipse), "NodeFace");
+        shape.SetValue(Shape.FillProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+        shape.SetValue(Shape.StrokeThicknessProperty, 1d);
+        var template = new ControlTemplate(typeof(Button)) { VisualTree = shape };
+        var focus = new Trigger { Property = IsKeyboardFocusedProperty, Value = true };
+        focus.Setters.Add(new Setter(Shape.StrokeProperty, new DynamicResourceExtension("WpAccent"), "NodeFace"));
+        template.Triggers.Add(focus);
+        return template;
     }
 
     private void TickWeb()
@@ -327,11 +372,18 @@ public sealed partial class Explorer
         double ease = animate ? 1 - Math.Exp(-15 * delta) : 1;
         bool moving = false;
 
+        if (webZoom is ScaleTransform zoom)
+        {
+            if (animate) moving |= webZoomSpring.Step(webSize / 100, delta, .0005);
+            else webZoomSpring.Reset(webSize / 100);
+            zoom.ScaleX = zoom.ScaleY = Math.Clamp(webZoomSpring.Value, .60, 1.50);
+        }
+
         void Position(WebNode node, Vector pull)
         {
             if (drag?.Node == node) node.Pull = drag.Displacement;
-            else node.Pull = Settle(node.Pull, pull, ease);
-            moving |= node.Pull != pull;
+            else if (animate) moving |= node.PullX.Step(pull.X, delta, .25) | node.PullY.Step(pull.Y, delta, .25);
+            else node.Pull = pull;
             node.Position = node.Anchor + node.Pull;
         }
 
@@ -340,16 +392,17 @@ public sealed partial class Explorer
         if (webFlight is WebVisit flight)
         {
             double progress = Math.Clamp((time - webFlightStart) / WebFocusSeconds, 0, 1);
-            double travel = WebEaseOut(progress);
+            double travel = UiMotion.Ease(progress);
             var origin = new Point(flight.RelativePosition.X * layer.Width, flight.RelativePosition.Y * layer.Height);
             root.Position = origin + (root.Anchor - origin) * travel;
             rootScale = flight.Diameter / WebCenterSize * (1 - travel) + travel;
-            if (root.Dot.Background is SolidColorBrush { IsFrozen: false } fill &&
-                flight.Fill is Color start && webCenterFill is SolidColorBrush target)
-                fill.Color = start + (target.Color - start) * (float)travel;
-            if (progress >= 1) { webFlight = null; root.Dot.Background = webCenterFill; }
+            if (webFlightTint is not null) webFlightTint.Opacity = 1 - travel;
+            if (progress >= 1) { webFlight = null; webFlightTint = null; }
         }
-        PlaceWebNode(root, rootScale);
+        double rootEmphasis = webHover == root && webFlight is null ? 1 : 0;
+        if (animate) moving |= root.Emphasis.Step(rootEmphasis, delta);
+        else root.Emphasis.Reset(rootEmphasis);
+        PlaceWebNode(root, rootScale * (1 + .09 * Math.Max(0, root.Emphasis.Value)));
 
         foreach (WebNode node in webNodes.Values)
         {
@@ -366,25 +419,30 @@ public sealed partial class Explorer
             double reveal = 1;
             if (node.RevealAt is double entry)
             {
-                reveal = WebEaseOut(Math.Clamp((time - entry) / WebRevealSeconds, 0, 1));
+                reveal = UiMotion.Ease((time - entry) / WebRevealSeconds);
                 if (reveal >= 1) node.RevealAt = null;
                 else moving = true;
             }
             if (reveal < 1) node.Position = root.Position + (node.Position - root.Position) * reveal;
             bool active = node == webHover;
             double opacity = webHover is null || active ? 1 : .32;
-            node.Emphasis = Settle(node.Emphasis, active ? 1 : 0, ease);
-            node.Visibility = Settle(node.Visibility, opacity, ease);
-            moving |= node.Emphasis != (active ? 1 : 0) || node.Visibility != opacity;
-            node.View.Opacity = node.Visibility * reveal;
+            if (animate) moving |= node.Emphasis.Step(active ? 1 : 0, delta) | node.Visibility.Step(opacity, delta);
+            else
+            {
+                node.Emphasis.Reset(active ? 1 : 0);
+                node.Visibility.Reset(opacity);
+            }
+            double nodeOpacity = Math.Clamp(node.Visibility.Value, .32, 1);
+            node.View.Opacity = nodeOpacity * reveal;
             node.View.IsHitTestVisible = reveal > .57;
             if (node.Dot.IsEnabled != node.View.IsHitTestVisible) node.Dot.IsEnabled = node.View.IsHitTestVisible;
-            PlaceWebNode(node, 1 + .13 * node.Emphasis);
+            PlaceWebNode(node, 1 + .13 * Math.Max(0, node.Emphasis.Value));
             var line = node.Link!;
-            line.X1 = root.Position.X;
-            line.Y1 = root.Position.Y;
-            line.X2 = node.Position.X;
-            line.Y2 = node.Position.Y;
+            var link = node.Position - root.Position;
+            double length = Math.Max(.001, link.Length);
+            double thickness = active ? 1.8 : 1;
+            ((MatrixTransform)line.RenderTransform).Matrix = new Matrix(link.X, link.Y,
+                -link.Y * thickness / length, link.X * thickness / length, root.Position.X, root.Position.Y);
             int order = active ? 4 : 1;
             if (System.Windows.Controls.Panel.GetZIndex(node.View) != order)
             {
@@ -392,16 +450,12 @@ public sealed partial class Explorer
                 System.Windows.Controls.Panel.SetZIndex(line, active ? -1 : -2);
                 line.Stroke = active ? accent : muted;
                 node.Caption.Foreground = active ? accent : foreground;
-                line.StrokeThickness = active ? 1.8 : 1;
             }
-            line.Opacity = (active ? .94 : .40 * node.Visibility) * reveal;
+            line.Opacity = (active ? .94 : .40 * nodeOpacity) * reveal;
         }
         UpdateWebTimer(moving);
     }
 
-    private static double WebEaseOut(double value) => 1 - (1 - value) * (1 - value) * (1 - value);
-    private static double Settle(double current, double target, double amount) =>
-        Math.Abs(current - target) < .005 ? target : current + (target - current) * amount;
     private static Vector Settle(Vector current, Vector target, double amount) =>
         (current - target).LengthSquared < .04 ? target : current + (target - current) * amount;
 
@@ -485,6 +539,7 @@ public sealed partial class Explorer
         webRoot = webHover = null;
         webCaption = null;
         webFlight = null;
+        webFlightTint = null;
         webPanelsPending = false;
         webRevealReady = null;
         webNodes.Clear();

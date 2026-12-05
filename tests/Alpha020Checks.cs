@@ -5,6 +5,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -158,16 +159,28 @@ internal static partial class Program
             owner.Dispatcher.BeginInvoke(new Action(() =>
             {
                 var picker = Application.Current.Windows.OfType<ColorPicker>().Single();
+                var settings = Find<DockPanel>(owner, pane => AutomationProperties.GetName(pane) == "Configurações do WherePath");
+                Require(settings.Parent is Border { BorderBrush: SolidColorBrush settingsBorder } &&
+                    picker.Content is Border { BorderBrush: SolidColorBrush pickerBorder, CornerRadius.TopLeft: 14 } &&
+                    pickerBorder.Color == settingsBorder.Color, "O seletor usa o mesmo contorno do pop-in de Configurações");
                 var hue = Find<Slider>(picker, x => AutomationProperties.GetName(x) == "Matiz");
                 hue.Value = 136;
+                picker.UpdateLayout();
+                var rail = (Border)hue.Template.FindName("HueRail", hue);
+                var track = (Track)hue.Template.FindName("PART_Track", hue);
+                double thumbX = track.Thumb.TranslatePoint(new Point(track.Thumb.ActualWidth / 2, 0), rail).X;
+                Require(hue.IsMoveToPointEnabled && Math.Abs(thumbX / rail.ActualWidth - hue.Value / hue.Maximum) < .02,
+                    "A alça de matiz coincide com a posição da cor na faixa");
                 var spectrum = Find<Canvas>(picker, x => AutomationProperties.GetName(x) == "Saturação e brilho");
                 var key = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(spectrum), 0, Key.Left)
                     { RoutedEvent = Keyboard.KeyDownEvent };
                 spectrum.RaiseEvent(key);
                 var preview = picker.Value;
                 Require(preview.G > preview.R && preview.G > preview.B, "Seleção verde pelo gradiente sem digitar o hex");
+                WaitFor(() => picker.Opacity >= .99);
                 Capture(picker, args, "seletor-de-cor");
                 Click(picker, apply ? "Aplicar cor" : "Cancelar");
+                Require(picker.IsVisible && picker.HasAnimatedProperties, "O seletor recebe transição de fechamento");
             }), DispatcherPriority.ApplicationIdle);
             trigger.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Pump();

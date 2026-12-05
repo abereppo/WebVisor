@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -6,7 +5,6 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Threading;
 
 namespace WherePath;
 
@@ -14,13 +12,16 @@ public sealed partial class Explorer
 {
     private ListBox? folderGuide;
     private IReadOnlyList<Entry>? guideFolders;
-    private DispatcherTimer? guideScroll;
+    private readonly RenderMotion guideFrames = new();
+    private MotionSpring guideScroll;
+    private ScrollViewer? guideViewer;
 
     private ListBox CreateFolderGuide()
     {
         var guide = new ListBox
         {
-            Width = 17, VerticalAlignment = VerticalAlignment.Center, Background = background,
+            Width = 17, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(6, 5, 0, 9), Background = Brushes.Transparent,
             BorderThickness = new Thickness(0), Padding = new Thickness(0), ItemContainerStyle = GuideMarkerStyle()
         };
         AutomationProperties.SetName(guide, "Guia de subpastas da Teia");
@@ -62,35 +63,33 @@ public sealed partial class Explorer
         mark.SetValue(Border.BackgroundProperty, muted);
         mark.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
         mark.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        mark.SetValue(RenderTransformOriginProperty, new Point(.5, .5));
+        mark.SetValue(RenderTransformProperty, new ScaleTransform());
         target.AppendChild(mark);
         var template = new ControlTemplate(typeof(ListBoxItem)) { VisualTree = target };
         var highlight = new Trigger { Property = IsMouseOverProperty, Value = true };
-        highlight.Setters.Add(new Setter(WidthProperty, 17d, "Mark"));
         if (CanMove)
         {
-            highlight.EnterActions.Add(GuideMarkerWidth(8, 17));
-            highlight.ExitActions.Add(GuideMarkerWidth(17, 8));
+            highlight.EnterActions.Add(GuideMarkerScale(2));
+            highlight.ExitActions.Add(GuideMarkerScale(1));
         }
+        else highlight.Setters.Add(new Setter(RenderTransformProperty, new ScaleTransform(2, 1), "Mark"));
         template.Triggers.Add(highlight);
         foreach (var property in new[] { ListBoxItem.IsSelectedProperty, IsKeyboardFocusedProperty })
         {
             var active = new Trigger { Property = property, Value = true };
             active.Setters.Add(new Setter(Border.BackgroundProperty, accent, "Mark"));
-            active.Setters.Add(new Setter(HeightProperty, 3d, "Mark"));
             template.Triggers.Add(active);
         }
         style.Setters.Add(new Setter(TemplateProperty, template));
         return style;
     }
 
-    private static BeginStoryboard GuideMarkerWidth(double from, double to)
+    private static BeginStoryboard GuideMarkerScale(double target)
     {
-        var animation = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(125))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop
-        };
+        var animation = UiMotion.To(target, TimeSpan.FromMilliseconds(135));
         Storyboard.SetTargetName(animation, "Mark");
-        Storyboard.SetTargetProperty(animation, new PropertyPath(WidthProperty));
+        Storyboard.SetTargetProperty(animation, new PropertyPath("(0).(1)", RenderTransformProperty, ScaleTransform.ScaleXProperty));
         var storyboard = new Storyboard();
         storyboard.Children.Add(animation);
         return new BeginStoryboard { Storyboard = storyboard };
@@ -100,7 +99,9 @@ public sealed partial class Explorer
     {
         if (folderGuide is null) return;
         IReadOnlyList<Entry>? folders = current is not null && !loading ? snapshot?.Folders : null;
-        folderGuide.Visibility = folders?.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        folderGuide.IsEnabled = !treeHidden;
+        folderGuide.Visibility = (!treeHidden || drawerMoving) && folders?.Count > 0
+            ? Visibility.Visible : Visibility.Collapsed;
         if (ReferenceEquals(guideFolders, folders)) return;
         guideFolders = folders;
         folderGuide.ItemsSource = folders is null ? null : OrderEntries(folders).ToArray();
@@ -108,11 +109,11 @@ public sealed partial class Explorer
 
     private void RevealGuideFolder(Entry entry)
     {
-        if (folderTree is not { IsVisible: true } tree) return;
-        StopGuideScroll();
+        if (treeHidden || folderTree is not { IsVisible: true } tree) return;
         var scroll = Descendants<ScrollViewer>(tree).FirstOrDefault();
         if (scroll is null) return;
-        double start = scroll.VerticalOffset;
+        bool retarget = guideFrames.IsRunning && ReferenceEquals(scroll, guideViewer);
+        double start = retarget ? Math.Clamp(guideScroll.Value, 0, scroll.ScrollableHeight) : scroll.VerticalOffset;
         if (RealizeTreeBranch(tree, entry.Path) is not { } branch) return;
         branch.IsSelected = true;
         var header = branch.Template?.FindName("PART_Header", branch) as FrameworkElement ?? branch;
@@ -124,20 +125,21 @@ public sealed partial class Explorer
         end = Math.Clamp(end, 0, scroll.ScrollableHeight);
         if (!CanMove || Math.Abs(end - start) < 1)
         {
+            StopGuideScroll();
             scroll.ScrollToVerticalOffset(end);
             return;
         }
 
         scroll.ScrollToVerticalOffset(start);
-        var elapsed = Stopwatch.StartNew();
-        guideScroll = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
-        guideScroll.Tick += (_, _) =>
+        if (!retarget) guideScroll.Reset(start);
+        guideViewer = scroll;
+        guideFrames.Start(elapsed =>
         {
-            double fraction = Math.Min(1, elapsed.Elapsed.TotalMilliseconds / 210);
-            scroll.ScrollToVerticalOffset(start + (end - start) * (1 - Math.Pow(1 - fraction, 3)));
-            if (fraction == 1) StopGuideScroll();
-        };
-        guideScroll.Start();
+            bool moving = guideScroll.Step(end, elapsed, .40);
+            scroll.ScrollToVerticalOffset(Math.Clamp(guideScroll.Value, 0, scroll.ScrollableHeight));
+            if (!moving) guideViewer = null;
+            return moving;
+        });
     }
 
     private static FolderBranch? RealizeTreeBranch(ItemsControl parent, string target)
@@ -161,7 +163,7 @@ public sealed partial class Explorer
 
     private void StopGuideScroll()
     {
-        guideScroll?.Stop();
-        guideScroll = null;
+        guideFrames.Stop();
+        guideViewer = null;
     }
 }

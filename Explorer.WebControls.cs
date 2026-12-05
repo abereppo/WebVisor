@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 
 namespace WherePath;
 
@@ -29,8 +28,27 @@ public sealed partial class Explorer
     {
         webSizeVisible = !webSizeVisible;
         if (webSizeControl is not Border control) return;
-        control.Visibility = webSizeVisible ? Visibility.Visible : Visibility.Collapsed;
-        if (webSizeVisible) Dispatcher.BeginInvoke(() => Descendants<Slider>(control).FirstOrDefault()?.Focus());
+        control.IsEnabled = webSizeVisible;
+        if (webSizeVisible)
+        {
+            bool resume = control.IsVisible;
+            control.Visibility = Visibility.Visible;
+            if (CanMove) UiMotion.Reveal(control, new Vector(0, 6), UiMotion.SurfaceDuration, resume);
+            Dispatcher.BeginInvoke(() => Descendants<Slider>(control).FirstOrDefault()?.Focus());
+        }
+        else if (CanMove)
+        {
+            UiMotion.Dismiss(control, new Vector(0, 6), UiMotion.SurfaceDuration, Hide);
+        }
+        else Hide();
+
+        void Hide()
+        {
+            if (webSizeVisible) return;
+            control.Visibility = Visibility.Collapsed;
+            control.BeginAnimation(OpacityProperty, null);
+            control.RenderTransform = Transform.Identity;
+        }
     }
 
     private void WebColorsChanged()
@@ -67,9 +85,7 @@ public sealed partial class Explorer
         {
             webSize = e.NewValue;
             percent.Text = $"{webSize:0}%";
-            if (webZoom is not ScaleTransform zoom) return;
-            ResizeWebScale(zoom, ScaleTransform.ScaleXProperty, zoom.ScaleX, webSize / 100);
-            ResizeWebScale(zoom, ScaleTransform.ScaleYProperty, zoom.ScaleY, webSize / 100);
+            TickWeb();
         };
         contents.Children.Add(slider);
         return webSizeControl = new Border
@@ -81,25 +97,14 @@ public sealed partial class Explorer
         };
     }
 
-    private void ResizeWebScale(ScaleTransform zoom, DependencyProperty property, double current, double target)
-    {
-        zoom.SetValue(property, target);
-        if (CanMove)
-        {
-            zoom.BeginAnimation(property, new DoubleAnimation(current, target, TimeSpan.FromMilliseconds(130))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop
-            });
-        }
-        else zoom.BeginAnimation(property, null);
-    }
-
     private void ResetWebPositions()
     {
         ReleaseWebGrab();
         webHover = null;
         if (webFlight is not null && webRoot is not null) webRoot.Pull = webRoot.Position - webRoot.Anchor;
         webFlight = null;
+        if (webFlightTint is not null) webFlightTint.Opacity = 0;
+        webFlightTint = null;
         webRevealReady = null;
         foreach (var node in webNodes.Values)
         {
@@ -107,7 +112,7 @@ public sealed partial class Explorer
             node.Pull = node.Position - node.Anchor - node.Ambient;
             node.RevealAt = null;
         }
-        if (webRoot is not null) webRoot.Dot.Background = webCenterFill;
+        if (webRoot is not null) webRoot.Dot.Background = accent;
         TickWeb();
     }
 }

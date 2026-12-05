@@ -7,7 +7,6 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -26,11 +25,14 @@ public sealed partial class Explorer : Window
     private Snapshot? snapshot;
     private ScanFilter filter = new();
     private Grid? explorerBody;
+    private Border? webPanelFrame;
     private Canvas? chartCanvas;
     private Border? chartHost;
+    private ScaleTransform? columnRise;
     private TextBlock? partialNotice;
     private Button? cancelReading;
     private bool webDetailsOpen;
+    private FrameworkElement? closingDetails;
     private bool windowClosed;
     private Entry? selected;
     private Origin? selectedOrigin;
@@ -40,9 +42,9 @@ public sealed partial class Explorer : Window
     private string? readError;
     private readonly SemaphoreSlim ownerReads = new(3);
     private bool loading;
-    private bool animateNext;
     private Brush background = Brushes.Black, panel = Brushes.Black, surface = Brushes.Black;
     private Brush foreground = Brushes.White, muted = Brushes.LightGray, accent = Brushes.DodgerBlue;
+    private Brush? topBarInk;
     private Brush comfortable = Brushes.DodgerBlue, low = Brushes.Gold, critical = Brushes.IndianRed;
 
     public Explorer(Storage storage, Preferences preferences, PreferenceStore store,
@@ -71,7 +73,7 @@ public sealed partial class Explorer : Window
         MinWidth = 840;
         MinHeight = 560;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        FontFamily = new FontFamily("Segoe UI");
+        FontFamily = App.InterfaceFont;
         InitializeAppearance();
         AllowDrop = true;
         DragOver += (_, e) =>
@@ -89,12 +91,17 @@ public sealed partial class Explorer : Window
         };
         webTimer.Tick += (_, _) => TickWeb();
         Activated += (_, _) => UpdateWebTimer();
-        Deactivated += (_, _) => PauseWeb();
-        StateChanged += (_, _) => UpdateWebTimer();
+        Deactivated += (_, _) => PauseExplorerMotion();
+        StateChanged += (_, _) =>
+        {
+            if (WindowState == WindowState.Minimized) PauseExplorerMotion();
+            else UpdateWebTimer();
+        };
         Closed += (_, _) =>
         {
             windowClosed = true;
             ClearWeb();
+            drawerFrames.Stop();
             StopGuideScroll();
             folderTreeRead?.Cancel();
             folderTreeRead?.Dispose();
@@ -108,8 +115,7 @@ public sealed partial class Explorer : Window
         if (drives is null) Loaded += async (_, _) => await RefreshVolumes();
     }
 
-    private bool CanMove => preferences.Motion != "Reduzir" &&
-        (preferences.Motion == "Ativar" || SystemParameters.ClientAreaAnimation);
+    private bool CanMove => UiMotion.Enabled(preferences.Motion);
 
     private void SystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs args) =>
         Dispatcher.InvokeAsync(() => { if (preferences.Theme == "Sistema" || preferences.Motion == "Sistema") Render(); });
@@ -133,9 +139,9 @@ public sealed partial class Explorer : Window
         string[] colors = theme switch
         {
             "Claro" => ["#FFFFFF", "#EDF2F8", "#F7F9FC", "#142238", "#475975", "#1756B6", "#805300", "#AD2438"],
-            "Escuro" => ["#181818", "#252525", "#202020", "#F3F3F3", "#C1C1C1", "#8BB8FF", "#FFD180", "#FF9698"],
+            "Escuro" => ["#181818", "#252525", "#202020", "#D6D6D6", "#AFAFAF", "#8BB8FF", "#FFD180", "#FF9698"],
             "Alto contraste" => ["#000000", "#121212", "#000000", "#FFFFFF", "#FFFFFF", "#00E5FF", "#FFF200", "#FF315A"],
-            _ => ["#151820", "#252932", "#1C2028", "#F2F4F8", "#A8B2C0", "#7AAEFF", "#FFD180", "#FF9698"]
+            _ => ["#151820", "#252932", "#1C2028", "#D5DAE3", "#A8B2C0", "#7AAEFF", "#FFD180", "#FF9698"]
         };
         comfortable = Paint(colors[5]);
         background = Paint(Custom("Fundo", colors[0]));
@@ -143,6 +149,7 @@ public sealed partial class Explorer : Window
         surface = Paint(Custom("Fundo", colors[2]));
         foreground = Paint(Custom("Texto", colors[3]));
         muted = Paint(colors[4]);
+        topBarInk = theme is "Claro" or "Alto contraste" ? null : muted;
         accent = Paint(Custom("Destaque", colors[5]));
         low = Paint(colors[6]);
         critical = Paint(colors[7]);
@@ -158,6 +165,7 @@ public sealed partial class Explorer : Window
     {
         if (windowClosed) return;
         ClearWeb();
+        drawerFrames.Stop();
         webSizeControl = null;
         StopGuideScroll();
         folderGuide = null;
@@ -166,6 +174,8 @@ public sealed partial class Explorer : Window
         treeSlot = null;
         viewSelector = null;
         explorerBody = null;
+        closingDetails = null;
+        webPanelFrame = null;
         chartCanvas = null;
         chartHost = null;
         partialNotice = null;
@@ -176,15 +186,15 @@ public sealed partial class Explorer : Window
         Foreground = foreground;
         var shell = new DockPanel();
         Content = shell;
-        var menuBar = WindowFrame.Bar(this, background, foreground, NavigatorBar(), resizable: true);
+        var menuBar = WindowFrame.Bar(this, background, topBarInk ?? foreground, NavigatorBar(), resizable: true, showTitle: false);
         DockPanel.SetDock(menuBar, Dock.Top);
         shell.Children.Add(menuBar);
         workspace = new Grid();
         shell.Children.Add(workspace);
         settingsOverlay = null;
-        var layout = new Grid();
+        var layout = new Grid { ClipToBounds = true };
         explorerLayout = layout;
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ViewMode == "Árvore" || treeHidden ? 0 : TreeWidth) });
         layout.ColumnDefinitions.Add(new ColumnDefinition());
         treeDrawer = ViewMode == "Árvore" ? null : TreeDrawer();
         if (treeDrawer is not null) layout.Children.Add(treeDrawer);
@@ -196,6 +206,13 @@ public sealed partial class Explorer : Window
         if (settings is not null) ShowSettings();
         else if (focusViewSelector) viewSelector?.Focus();
         focusViewSelector = false;
+    }
+
+    private void PauseExplorerMotion()
+    {
+        PauseWeb();
+        StopGuideScroll();
+        if (drawerMoving) FinishDrawerSlide();
     }
 
     private void AddSaveNotice(Grid layout)
@@ -246,8 +263,13 @@ public sealed partial class Explorer : Window
     {
         if (webVisit is not null && webVisit.Target != path) webVisit = null;
         if (root is not null && (path is null || !Storage.Within(path, root) || !Storage.Allowed(root, preferences.Drives))) root = null;
-        if (!SameLocation(current, path)) webDetailsOpen = false;
-        if (remember && (!SameLocation(current, path) || !SameLocation(navigatorRoot, root))) RememberLocation();
+        bool locationChanged = !SameLocation(current, path);
+        if (locationChanged)
+        {
+            webDetailsOpen = false;
+            columnRise = null;
+        }
+        if (remember && (locationChanged || !SameLocation(navigatorRoot, root))) RememberLocation();
         navigatorRoot = root;
         scan?.Cancel();
         mapWork?.Cancel();
@@ -256,7 +278,6 @@ public sealed partial class Explorer : Window
         selected = null;
         selectedOrigin = null;
         readError = null;
-        animateNext = true;
         if (path is null) { loading = false; Render(); return; }
 
         var next = new CancellationTokenSource();
@@ -351,21 +372,46 @@ public sealed partial class Explorer : Window
         if (cancelReading is not null) cancelReading.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void RefreshDetails()
+    private void RefreshDetails(bool finishedClosing = false)
     {
-        if (windowClosed || explorerBody is null) return;
-        ArrangeDetails(explorerBody);
-        var previous = FindList(explorerBody);
+        if (windowClosed || explorerBody is not Grid body) return;
+        var panel = body.Children.OfType<FrameworkElement>().FirstOrDefault(child => !ReferenceEquals(child, chartHost));
+        bool show = DetailsVisible;
+        if (!show && panel is not null && CanMove && !finishedClosing)
+        {
+            if (ReferenceEquals(panel, closingDetails)) return;
+            closingDetails = panel;
+            panel.IsHitTestVisible = false;
+            UiMotion.Dismiss(panel, DetailSlide(), UiMotion.SurfaceDuration, () =>
+            {
+                if (!ReferenceEquals(explorerBody, body) || !ReferenceEquals(closingDetails, panel)) return;
+                RefreshDetails(finishedClosing: true);
+            });
+            return;
+        }
+
+        bool reveal = show && (panel is null || ReferenceEquals(panel, closingDetails));
+        closingDetails = null;
+        var chart = chartHost;
+        Rect? previousBounds = CanMove && (show != (panel is not null)) && chart is { ActualWidth: > 0, ActualHeight: > 0 }
+            ? chart.TransformToAncestor(body).TransformBounds(new Rect(chart.RenderSize)) : null;
+        ArrangeDetails(body);
+        var previous = panel is null ? null : FindList(panel);
         var oldScroll = previous is not null ? Descendants<ScrollViewer>(previous).FirstOrDefault() : null;
         double offset = oldScroll?.VerticalOffset ?? 0;
         bool restoreFocus = previous?.IsKeyboardFocusWithin == true;
-        foreach (var element in explorerBody.Children.OfType<FrameworkElement>()
-            .Where(e => !ReferenceEquals(e, chartHost)).ToArray())
-            explorerBody.Children.Remove(element);
-        AddDetails(explorerBody);
+        if (panel is not null) body.Children.Remove(panel);
+        var details = AddDetails(body);
+        if (reveal && CanMove && details is not null) UiMotion.Reveal(details, DetailSlide(), UiMotion.SurfaceDuration);
+        if (previousBounds is Rect bounds && chart is not null)
+        {
+            chart.RenderTransform = Transform.Identity;
+            body.UpdateLayout();
+            UiMotion.Reflow(chart, chart.TranslatePoint(new Point(), body), bounds, UiMotion.SurfaceDuration);
+        }
         if (offset > 0 || restoreFocus)
         {
-            var replacement = FindList(explorerBody);
+            var replacement = details is null ? null : FindList(details);
             if (replacement is not null)
             {
                 replacement.Loaded += (_, _) =>
@@ -395,15 +441,31 @@ public sealed partial class Explorer : Window
         view.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         view.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         view.RowDefinitions.Add(new RowDefinition());
+        if (ViewMode == "Teia")
+        {
+            AutomationProperties.SetName(view, "Painel da Teia");
+            webPanelFrame = new Border
+            {
+                CornerRadius = new CornerRadius(14, 0, 0, 14), BorderThickness = new Thickness(0, 1, 0, 0),
+                BorderBrush = Mix(background, themeBorder, .65), Background = Mix(background, foreground, .025),
+                IsHitTestVisible = false, RenderTransform = new ScaleTransform(),
+                RenderTransformOrigin = new Point(1, .5)
+            };
+            Grid.SetRowSpan(webPanelFrame, view.RowDefinitions.Count);
+            System.Windows.Controls.Panel.SetZIndex(webPanelFrame, -2);
+            view.Children.Add(webPanelFrame);
+        }
         var header = new DockPanel { Margin = new Thickness(7, 2, 8, 3), LastChildFill = true };
         var actions = ViewActions();
         DockPanel.SetDock(actions, Dock.Right);
         header.Children.Add(actions);
+        var localTools = new DockPanel { RenderTransform = drawerHeaderOffset = new TranslateTransform() };
         var modes = ViewMenu();
         modes.HorizontalAlignment = HorizontalAlignment.Left;
         DockPanel.SetDock(modes, Dock.Left);
-        header.Children.Add(modes);
-        header.Children.Add(LocationButton());
+        localTools.Children.Add(modes);
+        localTools.Children.Add(LocationButton());
+        header.Children.Add(localTools);
         view.Children.Add(header);
         var status = new DockPanel { Margin = new Thickness(10, 0, 10, 0) };
         cancelReading = Button("Cancelar leitura", CancelReading);
@@ -433,6 +495,15 @@ public sealed partial class Explorer : Window
         view.Children.Add(body);
         explorerBody = body;
 
+        if (ViewMode == "Teia")
+        {
+            folderGuide = CreateFolderGuide();
+            folderGuide.RenderTransform = drawerHeaderOffset;
+            Grid.SetRow(folderGuide, 2);
+            view.Children.Add(folderGuide);
+            RefreshFolderGuide();
+        }
+
         if (ViewMode == "Árvore")
         {
             chartHost = TreePane();
@@ -442,6 +513,9 @@ public sealed partial class Explorer : Window
         }
 
         var canvas = new Canvas { ClipToBounds = true };
+        drawerChartScale = new ScaleTransform();
+        drawerChartOffset = new TranslateTransform();
+        canvas.RenderTransform = new TransformGroup { Children = { drawerChartScale, drawerChartOffset } };
         AutomationProperties.SetName(canvas, "Área de visualização");
         var chart = new Grid();
         chart.Children.Add(canvas);
@@ -462,13 +536,14 @@ public sealed partial class Explorer : Window
         return view;
     }
 
-    private void AddDetails(Grid body)
+    private FrameworkElement? AddDetails(Grid body)
     {
-        if (!DetailsVisible) return;
+        if (!DetailsVisible) return null;
         var details = DetailPanel();
         if (body.RowDefinitions.Count == 0) Grid.SetColumn(details, 1);
         if (ViewMode == "Teia") details.Margin = new Thickness(0, 41, 10, 12);
         body.Children.Add(details);
+        return details;
     }
 
     private bool DetailsVisible => preferences.Details && (ViewMode != "Teia" || webDetailsOpen);
@@ -476,23 +551,32 @@ public sealed partial class Explorer : Window
     private void ArrangeDetails(Grid body)
     {
         if (body.RowDefinitions.Count == 0) body.ColumnDefinitions[1].Width = new GridLength(DetailsVisible ? 304 : 0);
+        else body.RowDefinitions[0].Height = new GridLength(DetailsVisible ? 1 : 0, GridUnitType.Star);
         if (chartHost is null || ViewMode == "Árvore") return;
-        chartHost.Margin = ViewMode == "Teia"
-            ? DetailsVisible ? new Thickness(10, 41, 10, 12) : new Thickness(54, 10, 88, 14)
-            : new Thickness(10, 0, 10, 12);
+        chartHost.Margin = ViewMode switch
+        {
+            "Teia" => DetailsVisible ? new Thickness(28, 41, 10, 12) : new Thickness(54, 10, 88, 14),
+            "Colunas" => new Thickness(10, 0, 10, 0),
+            _ => new Thickness(10, 0, 10, 12)
+        };
     }
 
     private void ToggleDetails()
     {
         if (ViewMode != "Teia")
         {
-            Change(() => preferences.Details = !preferences.Details);
+            preferences.Details = !preferences.Details;
+            Save();
+            RefreshDetails();
             return;
         }
         webDetailsOpen = !DetailsVisible;
         if (webDetailsOpen && !preferences.Details) { preferences.Details = true; Save(); }
         RefreshDetails();
     }
+
+    private Vector DetailSlide() => ViewMode == "Mapa" && preferences.TreemapBottom
+        ? new Vector(0, -20) : new Vector(20, 0);
 
     private void CancelReading()
     {
@@ -509,6 +593,7 @@ public sealed partial class Explorer : Window
     private void SetMode(string view)
     {
         if (view != "Mapa") mapWork?.Cancel();
+        if (view != ViewMode) columnRise = null;
         preferences.View = view;
         preferences.Columns = view == "Colunas";
         Save();
@@ -700,6 +785,14 @@ public sealed partial class Explorer : Window
     {
         if (canvas.ActualWidth < 100 || canvas.ActualHeight < 100) return;
         if (ViewMode == "Mapa") { canvas.Children.Clear(); DrawTreemap(canvas); return; }
+        bool canGrow = ViewMode == "Colunas" && CanMove;
+        if (canGrow && columnRise is null && loading)
+        {
+            // Start the rise once the destination heights are known.
+            canvas.Children.Clear();
+            Put(canvas, Label("Calculando tamanhos…", 15, muted), 22, 25);
+            return;
+        }
         var marks = current is null
             ? VisibleVolumes().OrderByDescending(d => d.Used)
                 .Select(d => new Mark(d.Path, d.Name, d.Used, StatusColor(d.Status),
@@ -709,7 +802,6 @@ public sealed partial class Explorer : Window
         if (ViewMode == "Teia")
         {
             DrawWeb(canvas, marks);
-            animateNext = false;
             return;
         }
 
@@ -721,13 +813,18 @@ public sealed partial class Explorer : Window
             Put(canvas, Label(message, 15, muted), 22, 25);
             return;
         }
-        DrawColumns(canvas, marks);
-        if (CanMove && animateNext)
-            canvas.BeginAnimation(OpacityProperty, new DoubleAnimation(.72, 1, new Duration(TimeSpan.FromMilliseconds(225))));
-        animateNext = false;
+        if (columnRise is null)
+        {
+            columnRise = new ScaleTransform();
+            if (canGrow) UiMotion.Animate(columnRise, ScaleTransform.ScaleYProperty, 0, 1, TimeSpan.FromMilliseconds(850));
+        }
+        else if (!canGrow && columnRise.HasAnimatedProperties)
+            columnRise.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+
+        DrawColumns(canvas, marks, columnRise);
     }
 
-    private void DrawColumns(Canvas canvas, Mark[] marks)
+    private void DrawColumns(Canvas canvas, Mark[] marks, ScaleTransform rise)
     {
         int count = Math.Min(marks.Length, 8);
         double width = canvas.ActualWidth, height = canvas.ActualHeight;
@@ -755,6 +852,8 @@ public sealed partial class Explorer : Window
             bar.Width = Math.Min(82, pitch * .70);
             bar.Height = barHeight;
             bar.Template = RoundedTemplate(5);
+            bar.RenderTransform = rise;
+            bar.RenderTransformOrigin = new Point(.5, 1);
             bar.ToolTip = $"{mark.Name}: {mark.Caption ?? Storage.Format(mark.Size)}";
             AutomationProperties.SetName(bar, mark.Name);
             Put(canvas, bar, x + (pitch - bar.Width) / 2, baseline - barHeight - 3);
@@ -819,7 +918,7 @@ public sealed partial class Explorer : Window
         return button;
     }
 
-    private static ControlTemplate RoundedTemplate(double radius)
+    private static ControlTemplate RoundedTemplate(double radius, bool dimOnHover = true)
     {
         var border = new FrameworkElementFactory(typeof(Border));
         border.SetValue(Border.CornerRadiusProperty, new CornerRadius(radius));
@@ -832,9 +931,12 @@ public sealed partial class Explorer : Window
         content.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
         border.AppendChild(content);
         var template = new ControlTemplate(typeof(Button)) { VisualTree = border };
-        var hover = new Trigger { Property = IsMouseOverProperty, Value = true };
-        hover.Setters.Add(new Setter(OpacityProperty, .82));
-        template.Triggers.Add(hover);
+        if (dimOnHover)
+        {
+            var hover = new Trigger { Property = IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(OpacityProperty, .82));
+            template.Triggers.Add(hover);
+        }
         var focus = new Trigger { Property = IsKeyboardFocusedProperty, Value = true };
         focus.Setters.Add(new Setter(BorderBrushProperty, new DynamicResourceExtension("WpAccent")));
         focus.Setters.Add(new Setter(BorderThicknessProperty, new Thickness(1)));
@@ -877,8 +979,9 @@ public sealed partial class Explorer : Window
         };
         var card = new FrameworkElementFactory(typeof(StackPanel));
         var strip = new FrameworkElementFactory(typeof(Border));
-        strip.SetValue(Border.BackgroundProperty, Paint(colors[0]));
-        strip.SetValue(Border.BorderBrushProperty, Paint("#62738B"));
+        var previewBackground = Paint(colors[0]);
+        strip.SetValue(Border.BackgroundProperty, previewBackground);
+        strip.SetValue(Border.BorderBrushProperty, Mix(previewBackground, ContrastText(previewBackground), .18));
         strip.SetValue(Border.BorderThicknessProperty, new Thickness(1));
         strip.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
         strip.SetValue(FrameworkElement.HeightProperty, 27d);

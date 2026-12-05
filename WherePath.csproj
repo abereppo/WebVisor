@@ -5,12 +5,14 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.3.0-alpha</Version>
+    <Version>0.3.0-pre-release</Version>
     <DefaultItemExcludes>$(DefaultItemExcludes);tests/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="WherePath.Checks" />
     <PackageReference Include="PDFsharp-WPF" Version="6.2.4" />
     <EmbeddedResource Include="licenses/PDFsharp.txt" />
+    <EmbeddedResource Include="licenses/CascadiaCode.txt" />
+    <Resource Include="Fonts/CascadiaCode.ttf" />
   </ItemGroup>
 </Project>

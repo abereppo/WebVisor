@@ -4,17 +4,18 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Threading;
 
 namespace WherePath;
 
 public sealed partial class Explorer
 {
-    private const double TreeWidth = 225;
+    private double TreeWidth => ViewMode == "Teia" ? 208 : 225;
+    private const int SidebarIndentLevels = 8;
     private Border? treeDrawer;
     private Border? treeSlot;
     private TreeView? folderTree;
+    private TreeLayoutMotion? folderTreeMotion;
     private CancellationTokenSource? folderTreeRead;
     private string? treeRoot;
     private string[] treeScopes = [];
@@ -23,11 +24,16 @@ public sealed partial class Explorer
     private long treeReadVersion;
     private bool treeHidden;
     private bool drawerMoving;
-    private double chartWidthBeforeSlide;
+    private readonly RenderMotion drawerFrames = new();
+    private MotionSpring drawerSpring;
+    private TranslateTransform? drawerOffset;
+    private TranslateTransform? drawerHeaderOffset;
+    private TranslateTransform? drawerChartOffset;
+    private ScaleTransform? drawerChartScale;
     private Button? treeToggle;
-    private Button? reopenTree;
     private Button? viewSelector;
     private bool focusViewSelector;
+    private static readonly Thickness HeaderMenuItemMargin = new(0, 2, 0, 2);
     private readonly Stack<Location> historyBack = new();
     private readonly Stack<Location> historyForward = new();
     private sealed record Location(string? Path, string? Root);
@@ -35,14 +41,12 @@ public sealed partial class Explorer
     private FrameworkElement NavigatorBar()
     {
         drawerMoving = false;
+        drawerHeaderOffset = null;
+        drawerChartOffset = null;
+        drawerChartScale = null;
         var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
-        treeToggle = null;
-        reopenTree = null;
-        if (ViewMode != "Árvore")
-        {
-            reopenTree = ToolIcon(bar, FrameIcon.Sidebar, "Mostrar árvore", ToggleTree);
-            reopenTree.Visibility = treeHidden ? Visibility.Visible : Visibility.Collapsed;
-        }
+        treeToggle = ToolIcon(bar, FrameIcon.Sidebar, TreeToggleLabel(), ToggleTree);
+        treeToggle.IsEnabled = ViewMode != "Árvore";
         var back = ToolIcon(bar, FrameIcon.Left, "Voltar no histórico", () => UseHistory(historyBack, historyForward));
         back.IsEnabled = historyBack.Any(HistoryAllowed);
         var forward = ToolIcon(bar, FrameIcon.Right, "Avançar no histórico", () => UseHistory(historyForward, historyBack));
@@ -57,6 +61,8 @@ public sealed partial class Explorer
             placeholder.Background = Brushes.Transparent;
             placeholder.Padding = new Thickness(8, 3, 8, 3);
         }
+        if (topBarInk is not null)
+            foreach (var button in bar.Children.OfType<Button>()) button.Foreground = topBarInk;
         return bar;
     }
 
@@ -99,17 +105,23 @@ public sealed partial class Explorer
         Button? location = null;
         location = Button("", () =>
         {
-            var menu = new ContextMenu();
+            var outline = SubtleOutline;
+            var menu = new ContextMenu { BorderBrush = outline, FontSize = location!.FontSize };
             MenuAction(menu, "Este PC", () => _ = Navigate(null));
             var ancestors = new Stack<string>();
             for (string? item = current; item is not null; item = AtNavigatorRoot(item) ? null : ParentOf(item)) ancestors.Push(item);
             foreach (string item in ancestors) MenuAction(menu, SourceName(item), () => _ = Navigate(item), !SameLocation(item, current));
             if (current is string path)
             {
-                menu.Items.Add(new Separator());
+                AddMenuSeparator(menu);
                 MenuAction(menu, "Copiar caminho atual", () => Clipboard.SetText(path));
             }
-            ShowMenu(location!, menu);
+            foreach (var item in menu.Items.OfType<MenuItem>())
+            {
+                item.Margin = HeaderMenuItemMargin;
+                item.FontSize = menu.FontSize;
+            }
+            ShowMenu(location, menu);
         });
         WindowFrame.AddChevron(location, CurrentName());
         location.MaxWidth = 240;
@@ -126,8 +138,11 @@ public sealed partial class Explorer
         string label = ViewMode switch { "Colunas" => "Gráfico", "Árvore" => "Apenas árvore", "Mapa" => "Mapa", _ => "Teia" };
         string captionText = ViewMode == "Árvore" ? label : $"Visualização em {label.ToLowerInvariant()}";
         var (host, menu, choices) = NavigatorDropdown(captionText, $"Visualização atual: {label}");
+        ((Border)menu.Child).BorderBrush = SubtleOutline;
         viewSelector = (Button)host.Children[0];
+        viewSelector.Background = Brushes.Transparent;
         WindowFrame.AddChevron(viewSelector, captionText);
+        var itemPadding = (Thickness)FindResource("WpMenuItemPadding");
         foreach (var (caption, mode) in new[] { ("Teia", "Teia"), ("Gráfico", "Colunas"), ("Apenas árvore", "Árvore") })
         {
             var option = AddButton(choices, caption, () =>
@@ -137,6 +152,8 @@ public sealed partial class Explorer
                 SetMode(mode);
             }, ViewMode == mode);
             option.HorizontalContentAlignment = HorizontalAlignment.Left;
+            option.Margin = HeaderMenuItemMargin;
+            option.Padding = itemPadding;
         }
         return host;
     }
@@ -144,102 +161,186 @@ public sealed partial class Explorer
     private Border TreeDrawer()
     {
         var pane = TreePane();
-        var strip = new DockPanel { Width = TreeWidth, HorizontalAlignment = HorizontalAlignment.Right, Background = background };
-        if (ViewMode == "Teia")
-        {
-            folderGuide = CreateFolderGuide();
-            DockPanel.SetDock(folderGuide, Dock.Right);
-            strip.Children.Add(folderGuide);
-            RefreshFolderGuide();
-        }
-        strip.Children.Add(pane);
-        var drawer = new Border { Background = background, Width = treeHidden ? 0 : TreeWidth, Child = strip,
+        drawerSpring.Reset(treeHidden ? 0 : TreeWidth);
+        drawerOffset = new TranslateTransform(treeHidden ? -TreeWidth : 0, 0);
+        var drawer = new Border { Background = background, Width = TreeWidth, Child = pane,
+            HorizontalAlignment = HorizontalAlignment.Left, RenderTransform = drawerOffset,
             ClipToBounds = true, Visibility = treeHidden ? Visibility.Collapsed : Visibility.Visible };
+        Grid.SetColumnSpan(drawer, 2);
+        System.Windows.Controls.Panel.SetZIndex(drawer, 1);
         AutomationProperties.SetName(drawer, "Painel da árvore");
         return drawer;
     }
 
     private Border TreePane()
     {
-        var layout = new DockPanel { Background = panel };
+        var layout = new DockPanel();
+        var title = Label(Title, 18, foreground, true);
+        title.Margin = new Thickness(13, 9, 8, 0);
+        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
+        DockPanel.SetDock(title, Dock.Top);
+        layout.Children.Add(title);
         var toolbar = FolderToolbar();
         DockPanel.SetDock(toolbar, Dock.Top);
         layout.Children.Add(toolbar);
         var footer = FolderFooter();
         DockPanel.SetDock(footer, Dock.Bottom);
         layout.Children.Add(footer);
-        treeSlot = new Border { Margin = new Thickness(7, 0, 7, 0) };
+        treeSlot = new Border { Margin = new Thickness(7, 3, 7, 3) };
         layout.Children.Add(treeSlot);
         RefreshFolderTree();
-        return new Border { Child = layout, Background = panel, ClipToBounds = true, BorderBrush = themeBorder,
-            BorderThickness = new Thickness(0, 0, 1, 0) };
+        return new Border { Child = layout, Background = background, ClipToBounds = true, BorderBrush = themeBorder,
+            BorderThickness = ViewMode is "Teia" or "Colunas" ? new Thickness(0) : new Thickness(0, 0, 1, 0) };
     }
 
-    private void UpdateTreeToggle()
-    {
-        if (reopenTree is not null) reopenTree.Visibility = treeHidden ? Visibility.Visible : Visibility.Collapsed;
-    }
+    private string TreeToggleLabel() => ViewMode == "Árvore" ? "Painel da árvore" :
+        treeHidden ? "Mostrar árvore" : "Recolher árvore";
 
     private void ToggleTree()
     {
-        if (treeDrawer is not Border drawer || settings is not null) return;
+        if (treeDrawer is not Border drawer || explorerLayout is null || settings is not null) return;
         StopGuideScroll();
-        bool restoreFocus = reopenTree?.IsKeyboardFocused == true || treeDrawer.IsKeyboardFocusWithin;
-        double start = drawer.Width;
+        bool restoreFocus = drawer.IsKeyboardFocusWithin || folderGuide?.IsKeyboardFocusWithin == true;
         treeHidden = !treeHidden;
-        UpdateTreeToggle();
-        drawer.Visibility = Visibility.Visible;
-        drawer.IsEnabled = !treeHidden;
-        if (restoreFocus) (treeHidden ? reopenTree : treeToggle)?.Focus();
-        double target = treeHidden ? 0 : TreeWidth;
-        if (!CanMove)
+        if (treeToggle is not null)
         {
-            FinishSlide(drawer, target);
+            string label = TreeToggleLabel();
+            treeToggle.ToolTip = label;
+            AutomationProperties.SetName(treeToggle, label);
+        }
+        drawer.Visibility = Visibility.Visible;
+        if (restoreFocus) treeToggle?.Focus();
+        drawer.IsEnabled = !treeHidden;
+        drawerMoving = CanMove;
+        RefreshFolderGuide();
+        double target = treeHidden ? 0 : TreeWidth;
+        explorerLayout.ColumnDefinitions[0].Width = new GridLength(target);
+        if (!drawerMoving)
+        {
+            FinishDrawerSlide();
             return;
         }
-
-        if (!drawerMoving) chartWidthBeforeSlide = chartCanvas?.ActualWidth ?? 0;
-        drawerMoving = true;
-        var slide = new DoubleAnimation(start, target, TimeSpan.FromMilliseconds(220))
+        explorerLayout.UpdateLayout();
+        PositionDrawer();
+        drawerFrames.Start(elapsed =>
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        slide.Completed += (_, _) =>
-        {
-            if (ReferenceEquals(drawer, treeDrawer) && treeHidden == (target == 0)) FinishSlide(drawer, target);
-        };
-        drawer.BeginAnimation(WidthProperty, slide);
+            if (drawerSpring.Step(treeHidden ? 0 : TreeWidth, elapsed, .25))
+            {
+                PositionDrawer();
+                return true;
+            }
+            FinishDrawerSlide();
+            return false;
+        });
     }
 
-    private void FinishSlide(Border drawer, double width)
+    private void PositionDrawer()
     {
-        drawer.Width = width;
-        drawer.BeginAnimation(WidthProperty, null);
-        drawer.Visibility = treeHidden ? Visibility.Collapsed : Visibility.Visible;
+        double visible = Math.Clamp(drawerSpring.Value, 0, TreeWidth);
+        double movement = visible - (treeHidden ? 0 : TreeWidth);
+        if (drawerOffset is not null) drawerOffset.X = visible - TreeWidth;
+        if (webPanelFrame is { ActualWidth: > 0, RenderTransform: ScaleTransform frameScale } frame)
+            frameScale.ScaleX = Math.Max(1, frame.ActualWidth - movement) / frame.ActualWidth;
+        if (drawerHeaderOffset is not null) drawerHeaderOffset.X = movement;
+        if (drawerChartOffset is not null) drawerChartOffset.X = movement;
+        if (drawerChartScale is not null && chartCanvas is { ActualWidth: > 0 } canvas)
+            drawerChartScale.ScaleX = Math.Max(1, canvas.ActualWidth - movement) / canvas.ActualWidth;
+    }
+
+    private void FinishDrawerSlide()
+    {
+        drawerFrames.Stop();
+        drawerSpring.Reset(treeHidden ? 0 : TreeWidth);
+        PositionDrawer();
+        if (treeDrawer is not null) treeDrawer.Visibility = treeHidden ? Visibility.Collapsed : Visibility.Visible;
         drawerMoving = false;
-        if (chartCanvas is not Canvas canvas) return;
-        canvas.RenderTransform = Transform.Identity;
-        Draw(canvas);
+        RefreshFolderGuide();
+        if (chartCanvas is Canvas canvas) Draw(canvas);
     }
 
     private void ResizeChart(Canvas canvas)
     {
         if (!ReferenceEquals(canvas, chartCanvas)) return;
-        if (!drawerMoving) { Draw(canvas); return; }
-        if (canvas.RenderTransform is not TranslateTransform offset)
-            canvas.RenderTransform = offset = new TranslateTransform();
-        offset.X = (canvas.ActualWidth - chartWidthBeforeSlide) / 2;
+        Draw(canvas);
+        if (drawerMoving) PositionDrawer();
     }
 
-    private sealed class FolderBranch(string path, int depth) : TreeViewItem
+    private sealed class FolderBranch(string path, int depth, TreeLayoutMotion layoutMotion) : TreeViewItem
     {
+        private FrameworkElement? subtree;
+        private bool closingSubtree;
+        private bool CanAnimate => IsVisible && TryFindResource("WpTreeMotion") is true;
         public string Path { get; } = path;
         public int Depth { get; } = depth;
         public Snapshot? Listing { get; set; }
         public bool Reading { get; set; }
+
+        public override void OnApplyTemplate()
+        {
+            base.OnApplyTemplate();
+            subtree = GetTemplateChild("Subtree") as FrameworkElement;
+            closingSubtree = false;
+            if (subtree is not null) subtree.Visibility = IsExpanded ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        protected override void OnExpanded(RoutedEventArgs e)
+        {
+            layoutMotion.Capture(this);
+            if (subtree is not null)
+            {
+                subtree.IsEnabled = true;
+                subtree.Visibility = Visibility.Visible;
+                if (closingSubtree && CanAnimate)
+                    UiMotion.Reveal(subtree, new Vector(), UiMotion.TreeDuration, resume: true);
+                else if (closingSubtree) ResetSubtree(subtree);
+                else if (Listing is not null) RevealChildren();
+            }
+            closingSubtree = false;
+            base.OnExpanded(e);
+        }
+
+        protected override void OnCollapsed(RoutedEventArgs e)
+        {
+            if (subtree is { } children)
+            {
+                if (CanAnimate && children.ActualHeight > 0)
+                {
+                    closingSubtree = true;
+                    children.IsEnabled = false;
+                    UiMotion.Dismiss(children, new Vector(0, -7), UiMotion.SurfaceDuration, () => FinishCollapse(children));
+                }
+                else FinishCollapse(children);
+            }
+            base.OnCollapsed(e);
+        }
+
+        private void FinishCollapse(FrameworkElement children)
+        {
+            if (IsExpanded || !ReferenceEquals(subtree, children)) return;
+            closingSubtree = false;
+            layoutMotion.Capture(this, collapsing: true);
+            children.Visibility = Visibility.Collapsed;
+            ResetSubtree(children);
+        }
+
+        private static void ResetSubtree(FrameworkElement children)
+        {
+            children.BeginAnimation(OpacityProperty, null);
+            children.RenderTransform = Transform.Identity;
+        }
+
+        public void RevealChildren()
+        {
+            if (IsExpanded && CanAnimate && subtree is not null)
+                UiMotion.Reveal(subtree, -5, UiMotion.TreeDuration);
+        }
     }
 
     private sealed record TreeFormat(string Sort, bool Reverse, Metric Metric, string Unit, int Precision);
+    private sealed record TreeCaption(string Name, string Size)
+    {
+        public override string ToString() => Size.Length == 0 ? Name : $"{Name}, {Size}";
+    }
 
     private void RefreshFolderTree()
     {
@@ -261,7 +362,8 @@ public sealed partial class Explorer
             treeRoot = root;
             treeFilter = filter;
             treeScopes = preferences.Drives.ToArray();
-            folderTree = new TreeView { BorderThickness = new Thickness(0) };
+            folderTree = new TreeView { Style = (Style)Resources["FolderTree"] };
+            folderTreeMotion = new TreeLayoutMotion(folderTree);
             AutomationProperties.SetName(folderTree, "Árvore de pastas");
             VirtualizingPanel.SetIsVirtualizing(folderTree, true);
             VirtualizingPanel.SetVirtualizationMode(folderTree, VirtualizationMode.Recycling);
@@ -276,7 +378,7 @@ public sealed partial class Explorer
             };
             if (root is not null) folderTree.Items.Add(CreateFolderBranch(root, SourceName(root), "", 0));
         }
-        if (!ReferenceEquals(folderTree.Background, panel)) ApplyFolderTreeTheme(folderTree);
+        folderTree.FontSize = 13 * preferences.TextScale;
         if (treeSlot.Child != folderTree) treeSlot.Child = folderTree;
         if (root is null)
         {
@@ -302,21 +404,6 @@ public sealed partial class Explorer
         }
     }
 
-    private void ApplyFolderTreeTheme(TreeView tree)
-    {
-        tree.Background = panel;
-        tree.Foreground = foreground;
-        tree.FontSize = 13 * preferences.TextScale;
-        var resources = tree.Resources;
-        resources[SystemColors.ControlTextBrushKey] = foreground;
-        resources[SystemColors.WindowTextBrushKey] = foreground;
-        resources[SystemColors.HighlightBrushKey] = accent;
-        resources[SystemColors.HighlightTextBrushKey] = ContrastText(accent);
-        resources[SystemColors.InactiveSelectionHighlightBrushKey] = surface;
-        resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = foreground;
-        resources[SystemColors.ControlBrushKey] = surface;
-    }
-
     private void ReformatTree(ItemCollection items)
     {
         foreach (var branch in items.OfType<FolderBranch>())
@@ -338,9 +425,31 @@ public sealed partial class Explorer
 
     private FolderBranch CreateFolderBranch(string path, string name, string size, int depth)
     {
-        var item = new FolderBranch(path, depth) { Header = TreeCaption(name, size), Tag = path };
+        var item = new FolderBranch(path, depth, folderTreeMotion!)
+        {
+            Header = new TreeCaption(name, size),
+            HeaderTemplate = (DataTemplate)Resources["FolderTreeCaption"],
+            ItemContainerStyle = (Style)Resources["FolderTreeRow"],
+            Tag = path
+        };
+        // Keep the toggle and name reachable even in a deeply nested tree.
+        if (depth >= SidebarIndentLevels) item.Padding = new Thickness(0);
         AutomationProperties.SetHelpText(item, "Abra a pasta com Enter ou clique duplo.");
         item.Items.Add("…");
+        if (depth == 0)
+        {
+            item.PreviewMouseLeftButtonDown += (_, e) =>
+            {
+                if (e.OriginalSource is not Visual hit ||
+                    item.Template?.FindName("PART_Header", item) is not Visual header ||
+                    (!ReferenceEquals(hit, header) && !hit.IsDescendantOf(header))) return;
+                e.Handled = true;
+                item.Focus();
+                item.IsSelected = true;
+                if (e.ClickCount == 1) item.IsExpanded = !item.IsExpanded;
+                else if (e.ClickCount == 2) _ = Navigate(path);
+            };
+        }
         item.MouseDoubleClick += (_, e) =>
         {
             if (!item.IsSelected || e.Handled) return;
@@ -364,8 +473,6 @@ public sealed partial class Explorer
         }
         return item;
     }
-
-    private static string TreeCaption(string name, string size) => size.Length == 0 ? name : $"{name}   {size}";
 
     private async Task ReadBranch(FolderBranch item, CancellationToken token)
     {
@@ -409,19 +516,22 @@ public sealed partial class Explorer
 
     private void FillBranch(FolderBranch item, Snapshot listing)
     {
+        bool firstListing = item.Listing is null;
+        if (firstListing && item.IsExpanded) folderTreeMotion?.Capture(item);
         item.Listing = listing;
         var existing = item.Items.OfType<FolderBranch>().ToDictionary(child => child.Path, StringComparer.Ordinal);
         item.Items.Clear();
         foreach (Entry entry in OrderEntries(listing.Folders))
         {
             string size = MeasureLabel(entry);
-            if (existing.TryGetValue(entry.Path, out var branch)) branch.Header = TreeCaption(entry.Name, size);
+            if (existing.TryGetValue(entry.Path, out var branch)) branch.Header = new TreeCaption(entry.Name, size);
             else branch = CreateFolderBranch(entry.Path, entry.Name, size, item.Depth + 1);
             item.Items.Add(branch);
         }
         foreach (Entry entry in OrderEntries(listing.Files)) item.Items.Add(TreeFile(entry));
         if (listing.Skipped > 0) item.Items.Add("Leitura parcial");
         if (item.Items.Count == 0) item.Items.Add("Pasta vazia");
+        if (firstListing) item.RevealChildren();
     }
 
     private void ApplyFolderTreeDepth(ItemCollection items)

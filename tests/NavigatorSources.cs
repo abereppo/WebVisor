@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 using WherePath;
 
 internal static partial class Program
@@ -16,6 +17,7 @@ internal static partial class Program
         string big = Directory.CreateDirectory(Path.Combine(root, "Grande")).FullName;
         string last = Directory.CreateDirectory(Path.Combine(root, "Z-final")).FullName;
         File.WriteAllBytes(Path.Combine(big, "volume.dat"), new byte[8000]);
+        for (int i = 0; i < 80; i++) Directory.CreateDirectory(Path.Combine(big, $"Detalhe {i:00}"));
         string file = Path.Combine(last, "origem.txt");
         File.WriteAllBytes(file, new byte[123]);
         File.WriteAllText(file + ":Zone.Identifier", "[ZoneTransfer]\r\nHostUrl=https://cdn.example.org/origem.txt\r\n");
@@ -82,7 +84,22 @@ internal static partial class Program
                 "Guia acompanha todas as subpastas imediatas e a ordem escolhida");
             var sidebar = Elements<TreeView>(window).Single();
             var scroll = Elements<ScrollViewer>(sidebar).First();
-            var folder = (TreeViewItem)((TreeViewItem)sidebar.Items[0]).Items[^1];
+            Require(scroll.ScrollableHeight > 0 && scroll.VerticalScrollBarVisibility == ScrollBarVisibility.Hidden &&
+                !Elements<ScrollBar>(scroll).Any(bar => bar.IsVisible), "A árvore tem área rolável com a barra lateral oculta");
+            var rootItem = (TreeViewItem)sidebar.Items[0];
+            var expanded = rootItem.Items.OfType<TreeViewItem>().Single(item => Equals(item.Tag, big));
+            var following = rootItem.Items.OfType<TreeViewItem>().Single(item => Equals(item.Tag, Path.Combine(root, "Pasta 00")));
+            expanded.IsExpanded = true;
+            WaitFor(() => expanded.Items.Count == 81 && scroll.ExtentHeight > 2000);
+            expanded.IsExpanded = false;
+            var expandedSubtree = (FrameworkElement)expanded.Template.FindName("Subtree", expanded);
+            WaitFor(() => !expandedSubtree.IsVisible);
+            var linkedRow = (FrameworkElement)following.Template.FindName("Row", following);
+            Require(linkedRow.RenderTransform is TranslateTransform { HasAnimatedProperties: true },
+                "Ao fechar uma pasta grande, a próxima linha volta à área visível deslizando");
+            WaitFor(() => linkedRow.RenderTransform.Value.IsIdentity);
+
+            var folder = (TreeViewItem)rootItem.Items[^1];
             double initial = scroll.VerticalOffset;
             guide.SelectedItem = guide.Items[^1];
             WaitFor(() =>

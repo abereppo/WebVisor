@@ -10,8 +10,16 @@ namespace WherePath;
 
 public sealed class ColorPicker : Window
 {
-    private readonly Canvas spectrum = new() { Height = 204, Focusable = true, ClipToBounds = true };
-    private readonly Ellipse pointer = new() { Width = 12, Height = 12, Stroke = Brushes.White, StrokeThickness = 2, IsHitTestVisible = false };
+    private readonly Canvas spectrum = new() { Height = 204, Focusable = true };
+    private readonly Grid pointer = new()
+    {
+        Width = 14, Height = 14, IsHitTestVisible = false,
+        Children =
+        {
+            new Ellipse { Stroke = Brushes.Black, StrokeThickness = 3 },
+            new Ellipse { Stroke = Brushes.White, StrokeThickness = 1.5, Margin = new Thickness(1) }
+        }
+    };
     private readonly Border preview = new() { Height = 30, CornerRadius = new CornerRadius(5) };
     private readonly TextBox hex = new() { Width = 110, MaxLength = 7, Padding = new Thickness(9, 5, 9, 5) };
     private readonly Slider hue = new() { Maximum = 359.999, SmallChange = 1, LargeChange = 15, IsMoveToPointEnabled = true, Height = 28 };
@@ -25,17 +33,18 @@ public sealed class ColorPicker : Window
         Owner = owner;
         Title = "Escolher cor • " + field;
         Width = 475;
+        MaxHeight = SystemParameters.WorkArea.Height;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = surface;
         Foreground = text;
         var content = new StackPanel { Margin = new Thickness(24) };
-        Content = content;
+        Content = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         content.Children.Add(new TextBlock { Text = field, FontSize = 23, FontWeight = FontWeights.SemiBold });
         content.Children.Add(new TextBlock
         {
-            Text = "Escolha a matiz e arraste no gradiente. Você também pode usar as setas.",
+            Text = "Escolha uma matiz na faixa colorida e ajuste a cor no gradiente.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 15)
         });
         content.Children.Add(spectrum);
@@ -78,11 +87,11 @@ public sealed class ColorPicker : Window
             e.Handled = true;
         };
 
-        var band = new Border { Height = 9, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 14, 0, 0) };
         var rainbow = new LinearGradientBrush { StartPoint = new Point(0, .5), EndPoint = new Point(1, .5) };
         for (int i = 0; i <= 6; i++) rainbow.GradientStops.Add(new GradientStop(Hsv(i * 60 % 360, 1, 1), i / 6d));
-        band.Background = rainbow;
-        content.Children.Add(band);
+        hue.Margin = new Thickness(0, 11, 0, 0);
+        hue.Background = rainbow;
+        hue.SetResourceReference(StyleProperty, "ColorHueSlider");
         AutomationProperties.SetName(hue, "Matiz");
         hue.ValueChanged += (_, _) => { if (!changing) Refresh(); };
         content.Children.Add(hue);
@@ -162,10 +171,8 @@ public sealed class ColorPicker : Window
     {
         Value = Hsv(hue.Value, saturation, brightness);
         spectrum.Background = new LinearGradientBrush(Colors.White, Hsv(hue.Value, 1, 1), 0);
-        Canvas.SetLeft(pointer, Math.Clamp(spectrum.ActualWidth * saturation - pointer.Width / 2, 0,
-            Math.Max(0, spectrum.ActualWidth - pointer.Width)));
-        Canvas.SetTop(pointer, Math.Clamp(spectrum.ActualHeight * (1 - brightness) - pointer.Height / 2, 0,
-            Math.Max(0, spectrum.ActualHeight - pointer.Height)));
+        Canvas.SetLeft(pointer, spectrum.ActualWidth * saturation - pointer.Width / 2);
+        Canvas.SetTop(pointer, spectrum.ActualHeight * (1 - brightness) - pointer.Height / 2);
         preview.Background = new SolidColorBrush(Value);
         AutomationProperties.SetHelpText(spectrum, $"Saturação {saturation:P0}, brilho {brightness:P0}");
         if (writeHex)
@@ -174,7 +181,7 @@ public sealed class ColorPicker : Window
             hex.Text = $"#{Value.R:X2}{Value.G:X2}{Value.B:X2}";
             changing = false;
         }
-        error.Text = "";
+        if (writeHex || TryHex(hex.Text.Trim(), out _)) error.Text = "";
     }
 
     public static bool TryHex(string value, out Color color)

@@ -57,7 +57,7 @@ public sealed partial class Explorer
         var button = Button("Escolher cor", () =>
         {
             var picker = new ColorPicker(this, name, ((SolidColorBrush)brush).Color, panel, foreground, accent);
-            FrameDialog(picker, (UIElement)picker.Content);
+            FrameDialog(picker, (UIElement)picker.Content, SubtleOutline);
             if (picker.ShowDialog() == true)
             {
                 Color color = picker.Value;
@@ -68,7 +68,7 @@ public sealed partial class Explorer
         AutomationProperties.SetName(button, "Escolher cor de " + name.ToLowerInvariant());
         var sample = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         sample.Children.Add(new Border { Width = 20, Height = 20, Background = brush,
-            BorderBrush = muted, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 5, 0) });
+            BorderBrush = themeBorder, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 5, 0) });
         sample.Children.Add(button);
         SettingRow(parent, name, description, sample);
     }
@@ -317,7 +317,8 @@ public sealed partial class Explorer
                   StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="0,0,9,0"
                   HorizontalAlignment="Right" VerticalAlignment="Center" IsHitTestVisible="False"/>
             <Popup x:Name="PART_Popup" Placement="Bottom" Focusable="False"
-                   IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True">
+                   IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True"
+                   PopupAnimation="{DynamicResource WpPopupAnimation}">
               <Border MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
                       MaxHeight="{TemplateBinding MaxDropDownHeight}" Background="{TemplateBinding Background}"
                       BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6">
