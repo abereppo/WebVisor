@@ -68,6 +68,7 @@ public sealed partial class Explorer : Window
         MinHeight = 560;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         FontFamily = new FontFamily("Segoe UI");
+        InitializeAppearance();
         AllowDrop = true;
         DragOver += (_, e) =>
         {
@@ -165,58 +166,31 @@ public sealed partial class Explorer : Window
         chartHost = null;
         partialNotice = null;
         Palette();
+        PublishPalette();
         Background = background;
+        Foreground = foreground;
         var shell = new DockPanel();
         Content = shell;
-        var menuBar = NavigatorBar();
+        var menuBar = WindowFrame.Bar(this, surface, foreground, NavigatorBar(), resizable: true);
         DockPanel.SetDock(menuBar, Dock.Top);
         shell.Children.Add(menuBar);
-        if (settings is null)
-        {
-            var layout = new Grid();
-            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            layout.ColumnDefinitions.Add(new ColumnDefinition());
-            treeDrawer = ViewMode == "Árvore" ? null : TreeDrawer();
-            if (treeDrawer is not null) layout.Children.Add(treeDrawer);
-            var explorer = ExplorerView();
-            Grid.SetColumn(explorer, 1);
-            layout.Children.Add(explorer);
-            if (saveError is not null) AddSaveNotice(layout);
-            shell.Children.Add(layout);
-            if (focusViewSelector) viewSelector?.Focus();
-            focusViewSelector = false;
-            return;
-        }
-        treeDrawer = null;
-        var settingsLayout = new Grid();
-        settingsLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(185) });
-        settingsLayout.ColumnDefinitions.Add(new ColumnDefinition());
-        shell.Children.Add(settingsLayout);
-        var sidebarShell = new DockPanel { Background = panel };
-        settingsLayout.Children.Add(sidebarShell);
-        var identity = Label("•  WherePath", 19, accent, true);
-        identity.Margin = new Thickness(16, 13, 10, 15);
-        DockPanel.SetDock(identity, Dock.Top);
-        sidebarShell.Children.Add(identity);
-        var footer = Button("Configurações", () => { mapWork?.Cancel(); settings = "Aparência"; Render(); });
-        footer.Margin = new Thickness(12, 8, 12, 16);
-        DockPanel.SetDock(footer, Dock.Bottom);
-        sidebarShell.Children.Add(footer);
-        var sidebar = Panel(panel, 12);
-        sidebarShell.Children.Add(sidebar);
-        AddButton(sidebar, "←  Explorador", () =>
-        {
-            if (!preferences.Configured) return;
-            settings = null;
-            Render();
-        });
-        sidebar.Children.Add(Label("Configurações", 15, foreground, true));
-        foreach (string tab in new[] { "Aparência", "Acessibilidade", "Permissões" })
-            AddButton(sidebar, tab, () => { settings = tab; Render(); }, settings == tab);
-        var content = SettingsView(settings);
-        Grid.SetColumn(content, 1);
-        settingsLayout.Children.Add(content);
-        if (saveError is not null) AddSaveNotice(settingsLayout);
+        workspace = new Grid();
+        shell.Children.Add(workspace);
+        settingsOverlay = null;
+        var layout = new Grid();
+        explorerLayout = layout;
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        layout.ColumnDefinitions.Add(new ColumnDefinition());
+        treeDrawer = ViewMode == "Árvore" ? null : TreeDrawer();
+        if (treeDrawer is not null) layout.Children.Add(treeDrawer);
+        var explorer = ExplorerView();
+        Grid.SetColumn(explorer, 1);
+        layout.Children.Add(explorer);
+        if (saveError is not null) AddSaveNotice(layout);
+        workspace.Children.Add(layout);
+        if (settings is not null) ShowSettings();
+        else if (focusViewSelector) viewSelector?.Focus();
+        focusViewSelector = false;
     }
 
     private void AddSaveNotice(Grid layout)
@@ -330,7 +304,7 @@ public sealed partial class Explorer : Window
 
     private void UpdateExplorer()
     {
-        if (windowClosed || explorerBody is null || settings is not null) return;
+        if (windowClosed || explorerBody is null) return;
         if (!drawerMoving && chartCanvas is not null) Draw(chartCanvas);
         if (ViewMode == "Teia" && WebIsEntering)
         {
@@ -360,7 +334,7 @@ public sealed partial class Explorer : Window
 
     private void RefreshDetails()
     {
-        if (windowClosed || explorerBody is null || settings is not null) return;
+        if (windowClosed || explorerBody is null) return;
         var previous = FindList(explorerBody);
         var oldScroll = previous is not null ? Descendants<ScrollViewer>(previous).FirstOrDefault() : null;
         double offset = oldScroll?.VerticalOffset ?? 0;
@@ -397,10 +371,10 @@ public sealed partial class Explorer : Window
 
     private Grid ExplorerView()
     {
-        var view = new Grid { Margin = new Thickness(22) };
+        var view = new Grid { Margin = new Thickness(15, 12, 15, 14) };
         view.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         view.RowDefinitions.Add(new RowDefinition());
-        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 14), LastChildFill = true };
+        var header = new DockPanel { Margin = new Thickness(0, 1, 0, 4), LastChildFill = true };
         var modes = ViewMenu();
         modes.HorizontalAlignment = HorizontalAlignment.Left;
         var title = new StackPanel();
@@ -420,7 +394,7 @@ public sealed partial class Explorer : Window
             }
         }
         title.Children.Add(crumbs);
-        title.Children.Add(Label(CurrentName(), 30, foreground, true));
+        title.Children.Add(Label(CurrentName(), 21, foreground, true));
         header.Children.Add(title);
         var heading = new StackPanel();
         var viewBar = new DockPanel();
@@ -535,6 +509,7 @@ public sealed partial class Explorer : Window
         var list = new ListView
         {
             Background = panel, Foreground = foreground, BorderThickness = new Thickness(0), Margin = new Thickness(10, 0, 10, 10),
+            Template = (ControlTemplate)FindResource("DetailTableTemplate"),
             ItemsSource = rows.Select(e => new EntryRow(e, $"{(e.Folder ? "› " : "")}{e.Name}", MeasureLabel(e))).ToArray()
         };
         var columns = new GridView();
@@ -548,7 +523,7 @@ public sealed partial class Explorer : Window
             columns.Columns.Add(new GridViewColumn { Header = "Modificado", Width = 120, DisplayMemberBinding = new Binding(nameof(EntryRow.Modified)) });
             columns.Columns.Add(new GridViewColumn { Header = "Proprietário", Width = 130, DisplayMemberBinding = new Binding(nameof(EntryRow.Owner)) });
         }
-        var headingStyle = new Style(typeof(GridViewColumnHeader));
+        var headingStyle = new Style(typeof(GridViewColumnHeader), (Style)FindResource(typeof(GridViewColumnHeader)));
         headingStyle.Setters.Add(new Setter(BackgroundProperty, surface));
         headingStyle.Setters.Add(new Setter(ForegroundProperty, foreground));
         headingStyle.Setters.Add(new Setter(BorderThicknessProperty, new Thickness(0)));
@@ -807,6 +782,10 @@ public sealed partial class Explorer : Window
         var hover = new Trigger { Property = IsMouseOverProperty, Value = true };
         hover.Setters.Add(new Setter(OpacityProperty, .82));
         template.Triggers.Add(hover);
+        var focus = new Trigger { Property = IsKeyboardFocusedProperty, Value = true };
+        focus.Setters.Add(new Setter(BorderBrushProperty, new DynamicResourceExtension("WpAccent")));
+        focus.Setters.Add(new Setter(BorderThicknessProperty, new Thickness(1)));
+        template.Triggers.Add(focus);
         return template;
     }
 
@@ -869,6 +848,7 @@ public sealed partial class Explorer : Window
         var name = new FrameworkElementFactory(typeof(TextBlock));
         name.SetBinding(TextBlock.TextProperty, new Binding());
         name.SetValue(TextBlock.TextAlignmentProperty, TextAlignment.Center);
+        name.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
         card.AppendChild(name);
         return new DataTemplate { VisualTree = card };
     }

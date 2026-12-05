@@ -406,7 +406,7 @@ public sealed partial class Explorer
     private void UpdateWebTimer(bool moving)
     {
         bool busy = moving || webGrab?.Dragging == true || webFlight is not null;
-        if (!IsActive || WindowState == WindowState.Minimized || !CanMove || !(busy || preferences.Float && webNodes.Count > 0))
+        if (!IsActive || settings is not null || WindowState == WindowState.Minimized || !CanMove || !(busy || preferences.Float && webNodes.Count > 0))
         {
             StopWebRendering();
             webTimer.Stop();

@@ -49,7 +49,8 @@ public sealed partial class Explorer
     private FrameworkElement FolderToolbar()
     {
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(5, 7, 5, 4) };
-        var (disks, diskPopup, choices) = NavigatorDropdown("▣", "Selecionar disco");
+        var (disks, diskPopup, choices) = NavigatorDropdown("", "Selecionar disco");
+        WindowFrame.SetIcon((Button)disks.Children[0], FrameIcon.Folder, "Selecionar disco");
         var volumes = NavigatorDisks();
         if (volumes.Length == 0) choices.Children.Add(Label("Nenhum disco disponível", 13, muted));
         foreach (var disk in volumes)
@@ -66,7 +67,8 @@ public sealed partial class Explorer
         }
         bar.Children.Add(disks);
 
-        var (folder, pathPopup, inputPanel) = NavigatorDropdown("＋", "Adicionar pasta por endereço");
+        var (folder, pathPopup, inputPanel) = NavigatorDropdown("", "Adicionar pasta por endereço");
+        WindowFrame.SetIcon((Button)folder.Children[0], FrameIcon.FolderAdd, "Adicionar pasta por endereço");
         inputPanel.Width = 320;
         inputPanel.Children.Add(Label("Endereço da pasta", 13, foreground, true));
         var input = new TextBox { Padding = new Thickness(7), Margin = new Thickness(3), Background = surface,
@@ -87,7 +89,8 @@ public sealed partial class Explorer
         };
         bar.Children.Add(folder);
 
-        var (sorting, sortPopup, sorts) = NavigatorDropdown("↑", "Ordenar pastas");
+        var (sorting, sortPopup, sorts) = NavigatorDropdown("", "Ordenar pastas");
+        WindowFrame.SetIcon((Button)sorting.Children[0], FrameIcon.Sort, "Ordenar pastas");
         foreach (var (caption, key, ascending) in new[]
         {
             ("Tamanho", "Tamanho", false), ("Ordem alfabética", "Nome", true),
@@ -104,37 +107,34 @@ public sealed partial class Explorer
             option.HorizontalContentAlignment = HorizontalAlignment.Left;
         }
         bar.Children.Add(sorting);
-        var collapse = AddButton(bar, "⇅", () =>
+        var collapse = AddButton(bar, "", () =>
         {
             StopGuideScroll();
             treeDepth = 0;
             if (folderTree is not null) ApplyFolderTreeDepth(folderTree.Items);
         });
-        AutomationProperties.SetName(collapse, "Recolher subpastas");
-        collapse.ToolTip = "Recolher subpastas";
+        WindowFrame.SetIcon(collapse, FrameIcon.Collapse, "Recolher subpastas");
         return bar;
     }
 
     private FrameworkElement FolderFooter()
     {
         var footer = new DockPanel { Margin = new Thickness(5, 7, 5, 7) };
-        var setup = Button("⚙", () => { mapWork?.Cancel(); settings = "Aparência"; Render(); });
-        AutomationProperties.SetName(setup, "Configurações");
-        setup.ToolTip = "Configurações";
+        var setup = Button("", OpenSettings);
+        WindowFrame.SetIcon(setup, FrameIcon.Settings, "Configurações");
         DockPanel.SetDock(setup, Dock.Right);
         footer.Children.Add(setup);
         var authorized = NavigatorDisks().Where(disk => Storage.Allowed(disk.Path, preferences.Drives)).ToArray();
         Volume? active = CurrentDisk(authorized);
-        foreach (var (caption, name, direction) in new[] { ("‹", "Disco anterior", -1), ("›", "Próximo disco", 1) })
+        foreach (var (icon, name, direction) in new[] { (FrameIcon.Left, "Disco anterior", -1), (FrameIcon.Right, "Próximo disco", 1) })
         {
-            var arrow = Button(caption, () =>
+            var arrow = Button("", () =>
             {
                 int index = active is null ? (direction > 0 ? -1 : 0) : Array.IndexOf(authorized, active);
                 OpenNavigatorRoot(authorized[(index + direction + authorized.Length) % authorized.Length].Path);
             });
             arrow.IsEnabled = authorized.Length > 1 || (authorized.Length == 1 && active is null);
-            AutomationProperties.SetName(arrow, name);
-            arrow.ToolTip = name;
+            WindowFrame.SetIcon(arrow, icon, name);
             DockPanel.SetDock(arrow, direction < 0 ? Dock.Left : Dock.Right);
             footer.Children.Add(arrow);
         }

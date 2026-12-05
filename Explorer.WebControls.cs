@@ -11,10 +11,10 @@ public sealed partial class Explorer
     private FrameworkElement WebActions()
     {
         var bar = new StackPanel { Orientation = Orientation.Horizontal };
-        var reset = AddButton(bar, "⟳", ResetWebPositions);
-        AutomationProperties.SetName(reset, "Repor posições da Teia");
-        reset.ToolTip = "Repor posições da Teia";
-        var (menu, popup, options) = NavigatorDropdown("⋯", "Opções da Teia");
+        var reset = AddButton(bar, "", ResetWebPositions);
+        WindowFrame.SetIcon(reset, FrameIcon.Refresh, "Repor posições da Teia");
+        var (menu, popup, options) = NavigatorDropdown("", "Opções da Teia");
+        WindowFrame.SetIcon((Button)menu.Children[0], FrameIcon.More, "Opções da Teia");
         Button? colors = null;
         colors = AddButton(options, WebColorCaption(), () =>
         {

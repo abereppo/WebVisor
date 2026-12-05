@@ -164,8 +164,41 @@ internal static partial class Program
             WaitFor(() => Elements<Button>(window).Any(b => Equals(b.Content, folderTitle + "\n↑ Voltar")));
             Console.WriteLine("PASS ALFA-04");
             Console.WriteLine("PASS ALFA-05");
+            WaitFor(() => Elements<Button>(window).Any(button => Equals(button.Content, "Atualizar")));
+            var backdropTree = Elements<TreeView>(window).Single();
+            long readsBeforeSettings = storage.DirectoriesRead;
             ClickNamed(window, "Configurações");
+            var popin = Find<DockPanel>(window, pane => AutomationProperties.GetName(pane) == "Configurações do WherePath");
+            Require(popin.IsVisible && backdropTree.IsVisible && !backdropTree.IsEnabled &&
+                storage.DirectoriesRead == readsBeforeSettings, "Configurações abre sobre a mesma árvore sem ler o disco novamente");
+            Require(Find<Button>(window, button => AutomationProperties.GetName(button) == "Maximizar janela").Content is Viewbox &&
+                Find<Button>(window, button => AutomationProperties.GetName(button) == "Repor posições da Teia").Content is Viewbox,
+                "Moldura e Teia usam ícones vetoriais");
+            ClickNamed(window, "Fechar configurações");
+            Require(!popin.IsVisible && backdropTree.IsEnabled && ReferenceEquals(backdropTree, Elements<TreeView>(window).Single()),
+                "Fechar retorna ao explorador e reaproveita a árvore");
+            ClickNamed(window, "Configurações");
+            var currentPopin = Find<DockPanel>(window, pane => AutomationProperties.GetName(pane) == "Configurações do WherePath");
+            if (currentPopin.Parent is Border card) WaitFor(() => card.Opacity > .99);
+            Capture(window, args, "configuracoes-wherepath");
+            Click(window, "Claro");
+            Require(window.Background is SolidColorBrush { Color: var clear } && clear == Colors.White,
+                "O tema claro pinta a janela e a moldura");
+            Capture(window, args, "configuracoes-claro");
+            Click(window, "Escuro");
+            Require(window.Background is SolidColorBrush { Color: var dark } && dark == Color.FromRgb(24, 24, 24),
+                "O tema escuro usa grafite");
+            Click(window, "Sistema");
+            using (var themeKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+            {
+                Color system = SystemParameters.HighContrast ? Colors.Black :
+                    themeKey?.GetValue("AppsUseLightTheme") is 0 ? Color.FromRgb(24, 24, 24) : Colors.White;
+                Require(window.Background is SolidColorBrush brush && brush.Color == system, "Sistema acompanha a aparência atual do Windows");
+            }
             Click(window, "Alto contraste");
+            Require(window.Background is SolidColorBrush { Color: var high } && high == Colors.Black &&
+                window.Resources["WpAccent"] is SolidColorBrush { Color: var highlight } && highlight == Color.FromRgb(0, 229, 255),
+                "Alto contraste usa fundo preto e destaque saturado");
             Capture(window, args, "aparencia");
             Picker020(window, store, args);
             Click(window, "Acessibilidade");
@@ -179,7 +212,8 @@ internal static partial class Program
             var saved = store.Load();
             Require(saved.Theme == "Alto contraste" && saved.Motion == "Reduzir" &&
                 saved.TextScale == 1.15 && saved.Drives.SequenceEqual([root]), "Configurações persistidas");
-            Click(window, "←  Explorador");
+            ClickNamed(window, "Fechar configurações");
+            Console.WriteLine("PASS APARENCIA-POPIN");
             Find<Button>(window, b => AutomationProperties.GetName(b) == "Recolher árvore")
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Require(!tree.IsVisible, "Movimento reduzido recolhe o painel imediatamente");
