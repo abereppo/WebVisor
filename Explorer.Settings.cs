@@ -13,9 +13,8 @@ public sealed partial class Explorer
 {
     private FrameworkElement SettingsView(string tab)
     {
-        var content = Panel(background, 26);
-        content.Children.Add(Label("Configurações  /  " + tab, 13, muted));
-        content.Children.Add(Label(tab, 32, foreground, true));
+        var content = Panel(Brushes.Transparent, 19);
+        content.Children.Add(Label(tab, 25, foreground, true));
         switch (tab)
         {
             case "Permissões": PermissionsPanel(content); break;
@@ -34,7 +33,8 @@ public sealed partial class Explorer
         {
             var tile = AddButton(themes, theme, () => Change(() => preferences.Theme = theme), preferences.Theme == theme);
             tile.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            tile.MinHeight = 98;
+            tile.MinHeight = 76;
+            if (preferences.Theme != theme) tile.Background = surface;
             tile.Margin = new Thickness(3, 0, 6, 5);
             tile.ContentTemplate = ThemePreview(theme);
         }
@@ -54,15 +54,17 @@ public sealed partial class Explorer
     private void ColorEditor(Panel parent, string part, string name, string description, Brush brush)
     {
         string hex = "#" + brush.ToString()[^6..];
-        var button = Button(hex + "  ▾", () =>
+        var button = Button("Escolher cor", () =>
         {
             var picker = new ColorPicker(this, name, ((SolidColorBrush)brush).Color, panel, foreground, accent);
+            FrameDialog(picker, (UIElement)picker.Content);
             if (picker.ShowDialog() == true)
             {
                 Color color = picker.Value;
                 Change(() => preferences.Colors[preferences.Theme + "/" + part] = $"#{color.R:X2}{color.G:X2}{color.B:X2}");
             }
         });
+        button.ToolTip = hex;
         AutomationProperties.SetName(button, "Escolher cor de " + name.ToLowerInvariant());
         var sample = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         sample.Children.Add(new Border { Width = 20, Height = 20, Background = brush,
@@ -149,6 +151,7 @@ public sealed partial class Explorer
 
     private void ApplyAllowed(IEnumerable<string> input)
     {
+        bool onboarding = !preferences.Configured;
         string[] selection = input.DistinctBy(Storage.TargetKey).ToArray();
         foreach (Volume device in portableDevices.Where(d => selection.Any(path => Storage.SameTarget(path, d.Path))))
             preferences.PortableLabels[device.Path] = device.Name;
@@ -158,7 +161,7 @@ public sealed partial class Explorer
         preferences.Drives = selection.ToList();
         preferences.Configured = true;
         Save();
-        settings = null;
+        settings = onboarding ? null : "Permissões";
         _ = Navigate(current is not null && Storage.Allowed(current, selection) ? current : null);
     }
 
@@ -175,7 +178,7 @@ public sealed partial class Explorer
             SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize, Background = background, Foreground = foreground };
         var content = Panel(background, 20);
-        dialog.Content = content;
+        FrameDialog(dialog, content);
         var address = new TextBox { Padding = new Thickness(6), Margin = new Thickness(0, 3, 0, 8) };
         var username = new TextBox { Padding = new Thickness(6), Margin = new Thickness(0, 3, 0, 8) };
         var password = new PasswordBox { Padding = new Thickness(6), Margin = new Thickness(0, 3, 0, 8) };
@@ -201,12 +204,12 @@ public sealed partial class Explorer
         dialog.ShowDialog();
     }
 
-    private void ApproveSource(string source)
+    private void ApproveSource(string source, bool invalidate = true)
     {
         if (!preferences.Sources.Any(path => Storage.SameTarget(path, source))) preferences.Sources.Add(source);
         if (!preferences.Drives.Any(path => Storage.SameTarget(path, source))) preferences.Drives.Add(source);
         preferences.Configured = true;
-        storage.Invalidate();
+        if (invalidate) storage.Invalidate();
         Save();
         Render();
     }
@@ -214,7 +217,7 @@ public sealed partial class Explorer
     private void SectionTitle(Panel parent, string title, string? caption = null)
     {
         var heading = Label(title, 19, foreground, true);
-        heading.Margin = new Thickness(3, 20, 3, 7);
+        heading.Margin = new Thickness(3, 15, 3, 7);
         parent.Children.Add(heading);
         if (caption is not null) parent.Children.Add(Label(caption, 13, muted));
     }
@@ -229,7 +232,7 @@ public sealed partial class Explorer
         text.Children.Add(Label(name, 14, foreground, true));
         text.Children.Add(Label(description, 12, muted));
         row.Children.Add(text);
-        var card = new Border { CornerRadius = new CornerRadius(8), Background = panel, Padding = new Thickness(13, 7, 13, 7),
+        var card = new Border { CornerRadius = new CornerRadius(8), Background = surface, Padding = new Thickness(13, 7, 13, 7),
             Margin = new Thickness(0, 4, 0, 4), Child = row };
         parent.Children.Add(card);
         return card;
@@ -310,7 +313,9 @@ public sealed partial class Explorer
             <ContentPresenter Margin="8,4,24,4" VerticalAlignment="Center" IsHitTestVisible="False"
                               Content="{TemplateBinding SelectionBoxItem}"
                               ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
-            <TextBlock Text="▾" Margin="0,0,9,0" HorizontalAlignment="Right" VerticalAlignment="Center" IsHitTestVisible="False"/>
+            <Path Data="M1,2 L5,6 9,2" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.4"
+                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" Margin="0,0,9,0"
+                  HorizontalAlignment="Right" VerticalAlignment="Center" IsHitTestVisible="False"/>
             <Popup x:Name="PART_Popup" Placement="Bottom" Focusable="False"
                    IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True">
               <Border MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"

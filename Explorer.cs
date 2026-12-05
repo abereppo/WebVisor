@@ -22,15 +22,13 @@ public sealed partial class Explorer : Window
     private readonly PreferenceStore store;
     private IReadOnlyList<Volume> knownDrives = [];
     private IReadOnlyList<Volume> portableDevices = [];
-    private readonly DispatcherTimer drift = new() { Interval = TimeSpan.FromMilliseconds(50) };
-    private readonly List<(TranslateTransform Offset, Line Line, Point Anchor)> floating = [];
-    private readonly Stopwatch motion = new();
     private CancellationTokenSource? scan;
     private Snapshot? snapshot;
     private ScanFilter filter = new();
     private Grid? explorerBody;
     private Canvas? chartCanvas;
     private Border? chartHost;
+    private TextBlock? partialNotice;
     private bool windowClosed;
     private Entry? selected;
     private Origin? selectedOrigin;
@@ -41,17 +39,27 @@ public sealed partial class Explorer : Window
     private readonly SemaphoreSlim ownerReads = new(3);
     private bool loading;
     private bool animateNext;
-    private Point? fromNode;
     private Brush background = Brushes.Black, panel = Brushes.Black, surface = Brushes.Black;
     private Brush foreground = Brushes.White, muted = Brushes.LightGray, accent = Brushes.DodgerBlue;
     private Brush comfortable = Brushes.DodgerBlue, low = Brushes.Gold, critical = Brushes.IndianRed;
 
     public Explorer(Storage storage, Preferences preferences, PreferenceStore store,
-        Func<IReadOnlyList<Volume>>? drives = null)
+        Func<IReadOnlyList<Volume>>? drives = null) : this(storage, preferences, store, null, drives) { }
+
+    internal Explorer(Storage storage, Preferences preferences, PreferenceStore store,
+        StartupScanResult? startup, Func<IReadOnlyList<Volume>>? drives)
     {
         this.storage = storage;
         this.preferences = preferences;
         this.store = store;
+        if (startup is not null)
+        {
+            current = startup.Path;
+            snapshot = startup.Snapshot;
+            preferences.Configured = true;
+            if (!preferences.Drives.Any(path => Storage.SameTarget(path, startup.Path)))
+                preferences.Drives.Add(startup.Path);
+        }
         if (drives is not null) knownDrives = drives();
         Title = "WherePath";
         Width = 1264;
@@ -60,6 +68,7 @@ public sealed partial class Explorer : Window
         MinHeight = 560;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         FontFamily = new FontFamily("Segoe UI");
+        InitializeAppearance();
         AllowDrop = true;
         DragOver += (_, e) =>
         {
@@ -74,13 +83,17 @@ public sealed partial class Explorer : Window
             if (path is not null) AuthorizeAndOpen(path);
             e.Handled = true;
         };
-        drift.Tick += (_, _) => MoveNodes();
-        Activated += (_, _) => UpdateMotion();
-        Deactivated += (_, _) => drift.Stop();
+        webTimer.Tick += (_, _) => TickWeb();
+        Activated += (_, _) => UpdateWebTimer();
+        Deactivated += (_, _) => PauseWeb();
+        StateChanged += (_, _) => UpdateWebTimer();
         Closed += (_, _) =>
         {
             windowClosed = true;
-            drift.Stop();
+            ClearWeb();
+            StopGuideScroll();
+            folderTreeRead?.Cancel();
+            folderTreeRead?.Dispose();
             scan?.Cancel();
             mapWork?.Cancel();
             SystemEvents.UserPreferenceChanged -= SystemPreferenceChanged;
@@ -140,68 +153,54 @@ public sealed partial class Explorer : Window
     private void Render()
     {
         if (windowClosed) return;
-        drift.Stop();
-        floating.Clear();
+        ClearWeb();
+        webSizeControl = null;
+        StopGuideScroll();
+        folderGuide = null;
+        guideFolders = null;
+        if (treeSlot is not null) treeSlot.Child = null;
+        treeSlot = null;
+        viewSelector = null;
         explorerBody = null;
         chartCanvas = null;
         chartHost = null;
+        partialNotice = null;
         Palette();
+        PublishPalette();
         Background = background;
-        var shell = new Grid();
-        shell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(185) });
-        shell.ColumnDefinitions.Add(new ColumnDefinition());
+        Foreground = foreground;
+        var shell = new DockPanel();
         Content = shell;
-        var sidebarShell = new DockPanel { Background = panel };
-        shell.Children.Add(sidebarShell);
-        var identity = Label("•  WherePath", 19, accent, true);
-        identity.Margin = new Thickness(16, 13, 10, 15);
-        DockPanel.SetDock(identity, Dock.Top);
-        sidebarShell.Children.Add(identity);
-        var footer = Button("Configurações", () => { mapWork?.Cancel(); settings = "Aparência"; Render(); });
-        footer.Margin = new Thickness(12, 8, 12, 16);
-        DockPanel.SetDock(footer, Dock.Bottom);
-        sidebarShell.Children.Add(footer);
-        var sidebar = Panel(panel, 12);
-        sidebarShell.Children.Add(sidebar);
-        AddButton(sidebar, settings is null ? "Explorador" : "←  Explorador", () =>
-        {
-            if (!preferences.Configured) return;
-            settings = null;
-            Render();
-        }, settings is null);
-        if (settings is not null)
-        {
-            sidebar.Children.Add(Label("Configurações", 15, foreground, true));
-            foreach (string tab in new[] { "Aparência", "Acessibilidade", "Permissões" })
-                AddButton(sidebar, tab, () => { settings = tab; Render(); }, settings == tab);
-        }
-        else
-        {
-            sidebar.Children.Add(Label("Unidades", 13, muted, true));
-            foreach (var drive in VisibleVolumes())
-            {
-                var item = AddButton(sidebar, drive.Name, () => _ = Navigate(drive.Path));
-                item.HorizontalContentAlignment = HorizontalAlignment.Left;
-                if (drive.Total > 0)
-                {
-                    var status = Label($"{Storage.Format(drive.Free)} livres", 12, StatusColor(drive.Status));
-                    status.Margin = new Thickness(13, 0, 2, 9);
-                    sidebar.Children.Add(status);
-                }
-            }
-        }
-        var content = settings is not null ? SettingsView(settings) : ExplorerView();
-        Grid.SetColumn(content, 1);
-        shell.Children.Add(content);
-        if (saveError is not null)
-        {
-            var notification = Label(saveError, 13, critical);
-            notification.VerticalAlignment = VerticalAlignment.Bottom;
-            notification.HorizontalAlignment = HorizontalAlignment.Right;
-            notification.Background = panel;
-            Grid.SetColumn(notification, 1);
-            shell.Children.Add(notification);
-        }
+        var menuBar = WindowFrame.Bar(this, surface, foreground, NavigatorBar(), resizable: true);
+        DockPanel.SetDock(menuBar, Dock.Top);
+        shell.Children.Add(menuBar);
+        workspace = new Grid();
+        shell.Children.Add(workspace);
+        settingsOverlay = null;
+        var layout = new Grid();
+        explorerLayout = layout;
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        layout.ColumnDefinitions.Add(new ColumnDefinition());
+        treeDrawer = ViewMode == "Árvore" ? null : TreeDrawer();
+        if (treeDrawer is not null) layout.Children.Add(treeDrawer);
+        var explorer = ExplorerView();
+        Grid.SetColumn(explorer, 1);
+        layout.Children.Add(explorer);
+        if (saveError is not null) AddSaveNotice(layout);
+        workspace.Children.Add(layout);
+        if (settings is not null) ShowSettings();
+        else if (focusViewSelector) viewSelector?.Focus();
+        focusViewSelector = false;
+    }
+
+    private void AddSaveNotice(Grid layout)
+    {
+        var notice = Label(saveError!, 13, critical);
+        notice.VerticalAlignment = VerticalAlignment.Bottom;
+        notice.HorizontalAlignment = HorizontalAlignment.Right;
+        notice.Background = panel;
+        Grid.SetColumn(notice, 1);
+        layout.Children.Add(notice);
     }
 
     private Brush StatusColor(int status) => status switch { 0 => comfortable, 1 => low, 2 => critical, _ => muted };
@@ -232,6 +231,8 @@ public sealed partial class Explorer : Window
 
     private async Task Navigate(string? path)
     {
+        if (webVisit is not null && webVisit.Target != path) webVisit = null;
+        if (navigatorRoot is not null && (path is null || !Storage.Within(path, navigatorRoot))) navigatorRoot = null;
         scan?.Cancel();
         mapWork?.Cancel();
         current = path;
@@ -292,7 +293,7 @@ public sealed partial class Explorer : Window
 
     private void Up()
     {
-        if (current is not null) _ = Navigate(ParentOf(current));
+        if (current is not null && !AtNavigatorRoot(current)) _ = Navigate(ParentOf(current));
     }
 
     private string? ParentOf(string path)
@@ -303,14 +304,37 @@ public sealed partial class Explorer : Window
 
     private void UpdateExplorer()
     {
-        if (windowClosed || explorerBody is null || chartCanvas is null || settings is not null) return;
-        Draw(chartCanvas);
+        if (windowClosed || explorerBody is null) return;
+        if (!drawerMoving && chartCanvas is not null) Draw(chartCanvas);
+        if (ViewMode == "Teia" && WebIsEntering)
+        {
+            // The side panels can consume the latest snapshot together after the visual transition.
+            webPanelsPending = true;
+            return;
+        }
+        RefreshExplorerPanels();
+    }
+
+    private void RefreshExplorerPanels()
+    {
+        webPanelsPending = false;
+        RefreshFolderTree();
+        RefreshFolderGuide();
+        RefreshPartialNotice();
         RefreshDetails();
+    }
+
+    private void RefreshPartialNotice()
+    {
+        if (partialNotice is null) return;
+        int skipped = snapshot?.Skipped ?? 0;
+        partialNotice.Visibility = !loading && skipped > 0 ? Visibility.Visible : Visibility.Collapsed;
+        partialNotice.Text = skipped == 1 ? "1 item ignorado. Tamanho parcial." : $"{skipped} itens ignorados. Tamanho parcial.";
     }
 
     private void RefreshDetails()
     {
-        if (windowClosed || explorerBody is null || chartCanvas is null || settings is not null) return;
+        if (windowClosed || explorerBody is null) return;
         var previous = FindList(explorerBody);
         var oldScroll = previous is not null ? Descendants<ScrollViewer>(previous).FirstOrDefault() : null;
         double offset = oldScroll?.VerticalOffset ?? 0;
@@ -347,24 +371,19 @@ public sealed partial class Explorer : Window
 
     private Grid ExplorerView()
     {
-        var view = new Grid { Margin = new Thickness(22) };
+        var view = new Grid { Margin = new Thickness(15, 12, 15, 14) };
         view.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         view.RowDefinitions.Add(new RowDefinition());
-        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 14), LastChildFill = true };
-        var modes = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
-        DockPanel.SetDock(modes, Dock.Right);
-        header.Children.Add(modes);
-        AddButton(modes, "Teia", () => SetMode("Teia"), ViewMode == "Teia");
-        AddButton(modes, "Colunas", () => SetMode("Colunas"), ViewMode == "Colunas");
-        AddButton(modes, "Árvore", () => SetMode("Árvore"), ViewMode == "Árvore");
-        AddButton(modes, "Mapa", () => SetMode("Mapa"), ViewMode == "Mapa");
+        var header = new DockPanel { Margin = new Thickness(0, 1, 0, 4), LastChildFill = true };
+        var modes = ViewMenu();
+        modes.HorizontalAlignment = HorizontalAlignment.Left;
         var title = new StackPanel();
         var crumbs = new WrapPanel();
         AddButton(crumbs, "Este PC", () => _ = Navigate(null));
         if (current is not null)
         {
             var ancestors = new Stack<string>();
-            for (string? item = current; item is not null; item = ParentOf(item)) ancestors.Push(item);
+            for (string? item = current; item is not null; item = AtNavigatorRoot(item) ? null : ParentOf(item)) ancestors.Push(item);
             foreach (string item in ancestors)
             {
                 crumbs.Children.Add(Label("›", 13, muted));
@@ -375,11 +394,24 @@ public sealed partial class Explorer : Window
             }
         }
         title.Children.Add(crumbs);
-        title.Children.Add(Label(CurrentName(), 30, foreground, true));
+        title.Children.Add(Label(CurrentName(), 21, foreground, true));
         header.Children.Add(title);
         var heading = new StackPanel();
+        var viewBar = new DockPanel();
+        if (ViewMode == "Teia")
+        {
+            var actions = WebActions();
+            DockPanel.SetDock(actions, Dock.Right);
+            viewBar.Children.Add(actions);
+        }
+        viewBar.Children.Add(modes);
+        heading.Children.Add(viewBar);
         heading.Children.Add(header);
         heading.Children.Add(CommandBar());
+        partialNotice = Label("", 13, muted);
+        partialNotice.Margin = new Thickness(0, 0, 0, 8);
+        heading.Children.Add(partialNotice);
+        RefreshPartialNotice();
         view.Children.Add(heading);
         var body = new Grid();
         body.ColumnDefinitions.Add(new ColumnDefinition());
@@ -392,14 +424,26 @@ public sealed partial class Explorer : Window
         }
         Grid.SetRow(body, 1);
         view.Children.Add(body);
+        explorerBody = body;
+
+        if (ViewMode == "Árvore")
+        {
+            chartHost = TreePane();
+            body.Children.Add(chartHost);
+            AddDetails(body);
+            return view;
+        }
 
         var canvas = new Canvas { ClipToBounds = true };
+        AutomationProperties.SetName(canvas, "Área de visualização");
+        var chart = new Grid();
+        chart.Children.Add(canvas);
+        if (ViewMode == "Teia") chart.Children.Add(WebSizeControl());
         var graphicCard = new Border { Background = surface, CornerRadius = new CornerRadius(14),
-            Margin = new Thickness(0, 0, 12, 0), Child = canvas };
+            Margin = new Thickness(0, 0, 12, 0), Child = chart };
         chartCanvas = canvas;
         chartHost = graphicCard;
-        explorerBody = body;
-        canvas.SizeChanged += (_, _) => { if (ReferenceEquals(chartCanvas, canvas)) Draw(canvas); };
+        canvas.SizeChanged += (_, _) => ResizeChart(canvas);
         if (body.RowDefinitions.Count > 0) Grid.SetRow(graphicCard, 1);
         body.Children.Add(graphicCard);
         AddDetails(body);
@@ -442,11 +486,11 @@ public sealed partial class Explorer : Window
             AddButton(top, "Cancelar", () => { scan?.Cancel(); loading = false; readError = "Varredura cancelada. Resultados parciais."; UpdateExplorer(); });
         }
         else if (readError is not null) top.Children.Add(Label(readError, 13, muted));
-        else if (snapshot?.Skipped > 0) top.Children.Add(Label($"{snapshot.Skipped} itens ignorados. Tamanho parcial.", 13, muted));
         if (current is not null && !loading) AddButton(top, "Atualizar", () => { storage.Invalidate(); _ = Navigate(current); });
         if (selected is { Folder: false } file)
         {
             top.Children.Add(Label(file.Name, 15, foreground, true));
+            top.Children.Add(Label($"Tamanho: {FormatBytes(file.Size)}", 13, muted));
             top.Children.Add(Label("Origem do download", 14, muted, true));
             if (selectedOrigin is not Origin origin) top.Children.Add(Label("Lendo metadados…", 13, muted));
             else
@@ -465,6 +509,7 @@ public sealed partial class Explorer : Window
         var list = new ListView
         {
             Background = panel, Foreground = foreground, BorderThickness = new Thickness(0), Margin = new Thickness(10, 0, 10, 10),
+            Template = (ControlTemplate)FindResource("DetailTableTemplate"),
             ItemsSource = rows.Select(e => new EntryRow(e, $"{(e.Folder ? "› " : "")}{e.Name}", MeasureLabel(e))).ToArray()
         };
         var columns = new GridView();
@@ -478,7 +523,7 @@ public sealed partial class Explorer : Window
             columns.Columns.Add(new GridViewColumn { Header = "Modificado", Width = 120, DisplayMemberBinding = new Binding(nameof(EntryRow.Modified)) });
             columns.Columns.Add(new GridViewColumn { Header = "Proprietário", Width = 130, DisplayMemberBinding = new Binding(nameof(EntryRow.Owner)) });
         }
-        var headingStyle = new Style(typeof(GridViewColumnHeader));
+        var headingStyle = new Style(typeof(GridViewColumnHeader), (Style)FindResource(typeof(GridViewColumnHeader)));
         headingStyle.Setters.Add(new Setter(BackgroundProperty, surface));
         headingStyle.Setters.Add(new Setter(ForegroundProperty, foreground));
         headingStyle.Setters.Add(new Setter(BorderThicknessProperty, new Thickness(0)));
@@ -595,106 +640,38 @@ public sealed partial class Explorer : Window
         catch (System.ComponentModel.Win32Exception) { saveError = "Não foi possível abrir o item."; Render(); }
     }
 
-    private record Mark(string Name, long Size, Brush Color, Action Open, string? Status = null, string? Caption = null);
+    private record Mark(string Key, string Name, long Size, Brush Color, Action Open,
+        string? Status = null, string? Caption = null, long? Bytes = null);
 
     private void Draw(Canvas canvas)
     {
         if (canvas.ActualWidth < 100 || canvas.ActualHeight < 100) return;
-        drift.Stop();
-        floating.Clear();
-        canvas.Children.Clear();
-        if (ViewMode == "Árvore") { DrawTree(canvas); return; }
-        if (ViewMode == "Mapa") { DrawTreemap(canvas); return; }
+        if (ViewMode == "Mapa") { canvas.Children.Clear(); DrawTreemap(canvas); return; }
         var marks = current is null
             ? VisibleVolumes().OrderByDescending(d => d.Used)
-                .Select(d => new Mark(d.Name, d.Used, StatusColor(d.Status),
+                .Select(d => new Mark(d.Path, d.Name, d.Used, StatusColor(d.Status),
                     () => _ = Navigate(d.Path), d.Total > 0 ? $"{Storage.Format(d.Free)} livres" : "Capacidade indisponível")).ToArray()
-            : OrderEntries(snapshot?.Folders ?? []).Select(e => new Mark(e.Name, Measure(e), accent,
-                () => _ = Navigate(e.Path), Caption: MeasureLabel(e))).ToArray();
+            : OrderEntries(snapshot?.Folders ?? []).Select(e => new Mark(e.Path, e.Name, Measure(e), accent,
+                () => _ = Navigate(e.Path), Caption: MeasureLabel(e), Bytes: e.Size)).ToArray();
+        if (ViewMode == "Teia")
+        {
+            DrawWeb(canvas, marks);
+            animateNext = false;
+            return;
+        }
 
+        canvas.Children.Clear();
         if (marks.Length == 0)
         {
             string message = loading ? "Calculando tamanhos…" : readError ??
                 (current is null ? "Selecione unidades em Configurações › Permissões." : "Nenhuma subpasta.");
             Put(canvas, Label(message, 15, muted), 22, 25);
-            if (current is not null && ViewMode == "Teia") DrawCenter(canvas);
             return;
         }
-        if (ViewMode == "Colunas") DrawColumns(canvas, marks);
-        else DrawWeb(canvas, marks);
+        DrawColumns(canvas, marks);
         if (CanMove && animateNext)
             canvas.BeginAnimation(OpacityProperty, new DoubleAnimation(.72, 1, new Duration(TimeSpan.FromMilliseconds(225))));
         animateNext = false;
-        UpdateMotion();
-    }
-
-    private void DrawCenter(Canvas canvas)
-    {
-        var center = Button(current is null ? "Este PC" : $"{CurrentName()}\n↑ Voltar", Up, true);
-        center.Width = center.Height = 112;
-        center.Template = RoundedTemplate(56);
-        center.ContentTemplate = CaptionTemplate(TextWrapping.Wrap);
-        center.Background = panel;
-        center.Foreground = foreground;
-        center.BorderBrush = accent;
-        center.BorderThickness = new Thickness(1.5);
-        center.ToolTip = current;
-        center.IsEnabled = current is not null;
-        double x = canvas.ActualWidth / 2, y = canvas.ActualHeight * .48;
-        Put(canvas, center, x - 56, y - 56);
-        if (fromNode is Point origin && CanMove)
-        {
-            var offset = new TranslateTransform();
-            center.RenderTransform = offset;
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            offset.BeginAnimation(TranslateTransform.XProperty,
-                new DoubleAnimation(origin.X - x, 0, TimeSpan.FromMilliseconds(230)) { EasingFunction = ease });
-            offset.BeginAnimation(TranslateTransform.YProperty,
-                new DoubleAnimation(origin.Y - y, 0, TimeSpan.FromMilliseconds(230)) { EasingFunction = ease });
-        }
-        fromNode = null;
-    }
-
-    private void DrawWeb(Canvas canvas, Mark[] marks)
-    {
-        const int limit = 20;
-        int count = Math.Min(marks.Length, limit);
-        double cx = canvas.ActualWidth / 2, cy = canvas.ActualHeight * .48;
-        double radiusX = Math.Max(55, cx - 75), radiusY = Math.Max(45, cy - 72);
-        double size = Math.Clamp(80 - count * 3.6, 20, 72);
-        for (int i = 0; i < count; i++)
-        {
-            var mark = marks[i];
-            double angle = .24 + i * 2 * Math.PI / count;
-            double jitter = 1 - (i % 3) * .075;
-            double x = cx + radiusX * Math.Cos(angle) * jitter;
-            double y = cy + radiusY * Math.Sin(angle) * jitter;
-            var line = new Line { X1 = cx, Y1 = cy, X2 = x, Y2 = y, Stroke = muted, StrokeThickness = 1, Opacity = .40 };
-            canvas.Children.Add(line);
-            var node = new StackPanel { Width = 122 };
-            var dot = Button("", () => { fromNode = new Point(x, y); mark.Open(); });
-            dot.Background = mark.Color;
-            dot.ToolTip = mark.Name;
-            dot.Width = dot.Height = size;
-            dot.Template = RoundedTemplate(size / 2);
-            dot.Margin = new Thickness(0);
-            dot.HorizontalAlignment = HorizontalAlignment.Center;
-            AutomationProperties.SetName(dot, mark.Name);
-            node.Children.Add(dot);
-            var info = Label($"{mark.Name}\n{mark.Caption ?? Storage.Format(mark.Size)}" +
-                (preferences.StatusLabels && mark.Status is not null ? $" · {mark.Status}" : ""), 12, foreground);
-            info.TextAlignment = TextAlignment.Center;
-            info.TextTrimming = TextTrimming.CharacterEllipsis;
-            info.TextWrapping = TextWrapping.NoWrap;
-            info.ToolTip = mark.Name;
-            node.Children.Add(info);
-            var offset = new TranslateTransform();
-            node.RenderTransform = offset;
-            Put(canvas, node, x - 61, y - size / 2);
-            floating.Add((offset, line, new Point(x, y)));
-        }
-        DrawCenter(canvas);
-        if (marks.Length > count) Put(canvas, Label($"Mostrando {count} itens. Veja todos na lista.", 12, muted), 12, 3);
     }
 
     private void DrawColumns(Canvas canvas, Mark[] marks)
@@ -743,28 +720,6 @@ public sealed partial class Explorer : Window
         if (current is null) Put(canvas, DiskLegend(), 12, height - 33);
         else Put(canvas, Label(marks.Length > count ? $"Mostrando {count} itens. Veja todos na lista." :
             "Selecione uma coluna para abrir a pasta.", 12, muted), 12, height - 29);
-    }
-
-    private void UpdateMotion()
-    {
-        if (IsActive && floating.Count > 0 && CanMove && preferences.Float)
-        {
-            if (!drift.IsEnabled) { motion.Restart(); drift.Start(); }
-        }
-        else drift.Stop();
-    }
-
-    private void MoveNodes()
-    {
-        double time = motion.Elapsed.TotalSeconds;
-        for (int i = 0; i < floating.Count; i++)
-        {
-            var (offset, line, anchor) = floating[i];
-            offset.X = Math.Sin(time * (.8 + (i % 4) * .07) + i * 1.7) * 5;
-            offset.Y = Math.Sin(time * (.9 + (i % 3) * .06) + i * 2.3) * 4;
-            line.X2 = anchor.X + offset.X;
-            line.Y2 = anchor.Y + offset.Y;
-        }
     }
 
     private CheckBox Check(string name, bool active) => new()
@@ -827,6 +782,10 @@ public sealed partial class Explorer : Window
         var hover = new Trigger { Property = IsMouseOverProperty, Value = true };
         hover.Setters.Add(new Setter(OpacityProperty, .82));
         template.Triggers.Add(hover);
+        var focus = new Trigger { Property = IsKeyboardFocusedProperty, Value = true };
+        focus.Setters.Add(new Setter(BorderBrushProperty, new DynamicResourceExtension("WpAccent")));
+        focus.Setters.Add(new Setter(BorderThicknessProperty, new Thickness(1)));
+        template.Triggers.Add(focus);
         return template;
     }
 
@@ -889,6 +848,7 @@ public sealed partial class Explorer : Window
         var name = new FrameworkElementFactory(typeof(TextBlock));
         name.SetBinding(TextBlock.TextProperty, new Binding());
         name.SetValue(TextBlock.TextAlignmentProperty, TextAlignment.Center);
+        name.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
         card.AppendChild(name);
         return new DataTemplate { VisualTree = card };
     }

@@ -2,7 +2,23 @@
 
 Gerenciador de armazenamento para Windows que mostra o que ocupa espaço, permite explorar pastas em uma interface interativa e revela a origem dos downloads quando disponível.
 
-## Alfa 0.2.0
+## Alfa 0.3.0
+
+A primeira etapa prepara a navegação na abertura. Cada sessão começa com uma tela que conta as pastas visitadas e os itens ignorados enquanto o WherePath lê o disco onde o Windows está instalado. Ao terminar, o explorador abre nesse disco com os totais disponíveis. Se uma pasta estiver inacessível, os dados disponíveis aparecem com um aviso acima da visualização, inclusive com o painel de detalhes oculto. Se a raiz falhar, a tela oferece **Tentar novamente** e **Sair**.
+
+Os totais das pastas ficam em memória durante a sessão. Ao navegar sem filtros pelo disco já lido, o WherePath lista apenas o nível atual e recupera os totais dos descendentes. **Atualizar** descarta os totais guardados. Use **Cancelar** na tela inicial para sair durante a leitura. A seleção de outros discos e fontes permanece nas configurações.
+
+A verificação usa uma fonte sintética e cobre o carregamento, os totais na abertura, o clique na Teia, a reutilização de totais com variação de maiúsculas e minúsculas no caminho, a leitura parcial, nova tentativa e cancelamento.
+
+O explorador do redesenho traz a árvore de pastas à esquerda e um seletor de **Teia**, **Gráfico** de colunas e **Apenas árvore**. A troca mantém o diretório em foco e as pastas expandidas. A árvore lateral recolhe pelo botão da barra superior, liberando espaço para a visualização. Abra uma pasta pela árvore com Enter ou clique duplo. O **Mapa de armazenamento** fica no menu **Mais**.
+
+Os controles acima da árvore permitem selecionar um disco, abrir uma pasta por endereço como raiz, ordenar por tamanho, nome ou modificação e recolher as subpastas. As setas do rodapé alternam entre discos autorizados. Na Teia, a guia ao lado da árvore lista as subpastas imediatas do diretório em foco. Escolher um marcador seleciona a pasta e rola a árvore até ela. A localização na Teia fica em foco. Ao selecionar um arquivo na árvore, o painel de detalhes mostra o tamanho e a origem disponível nos metadados locais.
+
+Na Teia, escolha uma pasta para levá-la ao centro ou arraste um nó para mover as conexões ao redor dele. Ao soltar, os nós se acomodam de volta. Passar o cursor sobre uma pasta amplia o nó e destaca seu vínculo na cor do tema. **Repor posições** volta ao arranjo inicial sem repetir a leitura. Em **Opções da Teia**, o tamanho muda durante o ajuste do slider. As cores informativas indicam espaço livre no caso de discos e, nas pastas, a participação no tamanho lógico da pasta em foco. As pastas ficam amarelas a partir de 15% e vermelhas a partir de 35%. A preferência de movimento reduzido aplica as mudanças imediatamente.
+
+A engrenagem abre **Configurações** sobre o explorador. **Aparência**, **Acessibilidade** e **Permissões** ficam à esquerda. O botão de fechar, Escape ou um clique no fundo retornam ao mesmo ponto da navegação. A moldura, os botões, os menus, os sliders e as barras de rolagem internas acompanham o tema ativo. Os ícones vetoriais mantêm a forma ao redimensionar a interface.
+
+## Histórico da alfa 0.2.0
 
 Execute o portátil para Windows x64 e escolha as fontes que o WherePath pode ler. O explorador oferece Teia, Colunas, Árvore e Mapa. A lista lateral mostra arquivos e os detalhes do item selecionado. URLs de origem e referência são lidas localmente de `Zone.Identifier`, quando disponíveis.
 
