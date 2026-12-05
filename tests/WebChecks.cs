@@ -115,6 +115,8 @@ internal static partial class Program
                 "Desativar restaura o destaque único do tema");
             Click(OpenNavigatorPopup(window, "Opções da Teia"), "Tamanho de exibição");
             var slider = Find<Slider>(window, s => s.IsVisible && AutomationProperties.GetName(s) == "Tamanho de exibição");
+            Require(slider.Template.FindName("PART_Track", slider) is System.Windows.Controls.Primitives.Track { Thumb: not null },
+                "Slider tem trilho e cursor temáticos");
             var zoom = (ScaleTransform)WebField(window, "webZoom")!;
             slider.Value = 130;
             Require(zoom.HasAnimatedProperties, "O zoom usa uma transição animada");

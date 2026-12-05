@@ -319,8 +319,8 @@ public sealed partial class Explorer
             SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize, Background = background, Foreground = foreground };
         var body = Panel(background, 24);
-        window.Content = new ScrollViewer { Content = body, MaxHeight = Math.Max(300, WorkAreaHeight() - 85),
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        FrameDialog(window, new ScrollViewer { Content = body, MaxHeight = Math.Max(300, WorkAreaHeight() - 85),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         return (window, body);
     }
 

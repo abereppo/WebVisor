@@ -16,6 +16,8 @@ Os controles acima da árvore permitem selecionar um disco, abrir uma pasta por 
 
 Na Teia, escolha uma pasta para levá-la ao centro ou arraste um nó para mover as conexões ao redor dele. Ao soltar, os nós se acomodam de volta. Passar o cursor sobre uma pasta amplia o nó e destaca seu vínculo na cor do tema. **Repor posições** volta ao arranjo inicial sem repetir a leitura. Em **Opções da Teia**, o tamanho muda durante o ajuste do slider. As cores informativas indicam espaço livre no caso de discos e, nas pastas, a participação no tamanho lógico da pasta em foco. As pastas ficam amarelas a partir de 15% e vermelhas a partir de 35%. A preferência de movimento reduzido aplica as mudanças imediatamente.
 
+A engrenagem abre **Configurações** sobre o explorador. **Aparência**, **Acessibilidade** e **Permissões** ficam à esquerda. O botão de fechar, Escape ou um clique no fundo retornam ao mesmo ponto da navegação. A moldura, os botões, os menus, os sliders e as barras de rolagem internas acompanham o tema ativo. Os ícones vetoriais mantêm a forma ao redimensionar a interface.
+
 ## Alfa 0.2.0
 
 Execute o portátil para Windows x64 e escolha as fontes que o WherePath pode ler. O explorador oferece Teia, Colunas, Árvore e Mapa. A lista lateral mostra arquivos e os detalhes do item selecionado. URLs de origem e referência são lidas localmente de `Zone.Identifier`, quando disponíveis.

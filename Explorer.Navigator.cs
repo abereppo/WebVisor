@@ -31,9 +31,9 @@ public sealed partial class Explorer
     private FrameworkElement NavigatorBar()
     {
         drawerMoving = false;
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Background = surface };
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
         treeToggle = null;
-        if (settings is null && ViewMode != "Árvore")
+        if (ViewMode != "Árvore")
         {
             treeToggle = AddButton(bar, "", ToggleTree);
             UpdateTreeToggle();
@@ -51,8 +51,9 @@ public sealed partial class Explorer
     {
         string label = ViewMode switch { "Colunas" => "Gráfico", "Árvore" => "Apenas árvore", "Mapa" => "Mapa", _ => "Teia" };
         string captionText = ViewMode == "Árvore" ? label : $"Visualização em {label.ToLowerInvariant()}";
-        var (host, menu, choices) = NavigatorDropdown($"{captionText}  ▾", $"Visualização atual: {label}");
+        var (host, menu, choices) = NavigatorDropdown(captionText, $"Visualização atual: {label}");
         viewSelector = (Button)host.Children[0];
+        WindowFrame.AddChevron(viewSelector, captionText);
         foreach (var (caption, mode) in new[] { ("Teia", "Teia"), ("Gráfico", "Colunas"), ("Apenas árvore", "Árvore") })
         {
             var option = AddButton(choices, caption, () =>
@@ -103,14 +104,12 @@ public sealed partial class Explorer
     {
         if (treeToggle is null) return;
         string caption = treeHidden ? "Mostrar árvore" : "Recolher árvore";
-        treeToggle.Content = treeHidden ? "▸" : "◂";
-        treeToggle.ToolTip = caption;
-        AutomationProperties.SetName(treeToggle, caption);
+        WindowFrame.SetIcon(treeToggle, FrameIcon.Sidebar, caption);
     }
 
     private void ToggleTree()
     {
-        if (treeDrawer is not Border drawer) return;
+        if (treeDrawer is not Border drawer || settings is not null) return;
         StopGuideScroll();
         if (!treeHidden && folderTree?.IsKeyboardFocusWithin == true) treeToggle?.Focus();
         double start = drawer.Width;
