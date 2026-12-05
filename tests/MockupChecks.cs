@@ -31,6 +31,8 @@ internal static partial class Program
             Require(chart.ActualWidth > window.ActualWidth * .64 && chart.TranslatePoint(new Point(), window).Y < 55 &&
                 chart.ActualHeight > window.ActualHeight * .80 && !Elements<ListView>(window).Any(),
                 "A Teia ocupa a área central desde o topo, sem o painel de detalhes aberto de início");
+            Require((chart.Parent as Grid)?.Parent is Border { Background: null },
+                "O fundo da Teia é o mesmo da janela");
             Capture(window, args, "wherepath-composicao");
             ClickNamed(window, "Configurações");
             Click(window, "Claro");
