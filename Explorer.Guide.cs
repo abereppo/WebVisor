@@ -20,7 +20,7 @@ public sealed partial class Explorer
     {
         var guide = new ListBox
         {
-            Width = 23, VerticalAlignment = VerticalAlignment.Center, Background = surface,
+            Width = 17, VerticalAlignment = VerticalAlignment.Center, Background = background,
             BorderThickness = new Thickness(0), Padding = new Thickness(0), ItemContainerStyle = GuideMarkerStyle()
         };
         AutomationProperties.SetName(guide, "Guia de subpastas da Teia");

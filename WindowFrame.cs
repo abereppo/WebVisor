@@ -8,7 +8,7 @@ using ShapePath = System.Windows.Shapes.Path;
 
 namespace WherePath;
 
-internal enum FrameIcon { Sidebar, Folder, FolderAdd, Sort, Collapse, Settings, Left, Right, Down, Refresh, More, Close, Minimize, Maximize, Restore }
+internal enum FrameIcon { Sidebar, Folder, FolderAdd, Sort, Collapse, Settings, Left, Right, Down, Search, Refresh, More, Close, Minimize, Maximize, Restore }
 
 internal static class WindowFrame
 {
@@ -23,6 +23,7 @@ internal static class WindowFrame
         [FrameIcon.Left] = "M12,5 L7,10 12,15",
         [FrameIcon.Right] = "M8,5 L13,10 8,15",
         [FrameIcon.Down] = "M5,8 L10,13 15,8",
+        [FrameIcon.Search] = "M9,4 A5,5 0 1 1 8.99,4 Z M12.6,12.6 L17,17",
         [FrameIcon.Refresh] = "M16,8 A6,6 0 1 0 16,12 M16,4 V8 H12",
         [FrameIcon.More] = "M4,10 H5 M9.5,10 H10.5 M15,10 H16",
         [FrameIcon.Close] = "M5,5 L15,15 M15,5 L5,15",
@@ -47,9 +48,13 @@ internal static class WindowFrame
 
     public static void AddChevron(Button button, string text)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
-        row.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
-        row.Children.Add(IconVisual(button, FrameIcon.Down));
+        var row = new DockPanel();
+        var arrow = IconVisual(button, FrameIcon.Down);
+        DockPanel.SetDock(arrow, Dock.Right);
+        row.Children.Add(arrow);
+        row.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 6, 0) });
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         button.Content = row;
     }
 
@@ -68,14 +73,14 @@ internal static class WindowFrame
         window.UseLayoutRounding = true;
         WindowChrome.SetWindowChrome(window, new WindowChrome
         {
-            CaptionHeight = 36, ResizeBorderThickness = resizable ? new Thickness(5) : new Thickness(0),
+            CaptionHeight = resizable ? 32 : 36, ResizeBorderThickness = resizable ? new Thickness(5) : new Thickness(0),
             GlassFrameThickness = new Thickness(0), UseAeroCaptionButtons = false
         });
     }
 
     public static DockPanel Bar(Window window, Brush fill, Brush text, UIElement? tools = null, bool resizable = false)
     {
-        var bar = new DockPanel { Height = 36, Background = fill };
+        var bar = new DockPanel { Height = resizable ? 32 : 36, Background = fill };
         var windowButtons = new StackPanel { Orientation = Orientation.Horizontal };
         var hover = new SolidColorBrush(text is SolidColorBrush brush ? Color.FromArgb(30, brush.Color.R, brush.Color.G, brush.Color.B)
             : Color.FromArgb(30, 128, 128, 128));
@@ -85,7 +90,7 @@ internal static class WindowFrame
         bar.Children.Add(windowButtons);
         Button CaptionButton(FrameIcon icon, string label, Action action)
         {
-            var button = new Button { Width = 46, Height = 34, Padding = new Thickness(8),
+            var button = new Button { Width = 42, Height = resizable ? 30 : 34, Padding = new Thickness(7),
                 Background = Brushes.Transparent, Foreground = text, BorderThickness = new Thickness(0) };
             SetIcon(button, icon, label);
             button.MouseEnter += (_, _) => button.Background = hover;
@@ -111,13 +116,14 @@ internal static class WindowFrame
         CaptionButton(FrameIcon.Close, "Fechar janela", () => SystemCommands.CloseWindow(window));
         var title = new TextBlock { Text = window.Title, Foreground = text, FontSize = 12,
             FontWeight = FontWeights.SemiBold, Margin = new Thickness(12, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center };
-        DockPanel.SetDock(title, Dock.Left);
-        bar.Children.Add(title);
         if (tools is not null)
         {
             WindowChrome.SetIsHitTestVisibleInChrome(tools, true);
+            DockPanel.SetDock(tools, Dock.Left);
             bar.Children.Add(tools);
         }
+        DockPanel.SetDock(title, Dock.Left);
+        bar.Children.Add(title);
         return bar;
     }
 }

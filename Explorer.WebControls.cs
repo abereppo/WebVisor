@@ -8,35 +8,30 @@ namespace WherePath;
 
 public sealed partial class Explorer
 {
-    private FrameworkElement WebActions()
+    private FrameworkElement ViewActions()
     {
         var bar = new StackPanel { Orientation = Orientation.Horizontal };
-        var reset = AddButton(bar, "", ResetWebPositions);
-        WindowFrame.SetIcon(reset, FrameIcon.Refresh, "Repor posições da Teia");
-        var (menu, popup, options) = NavigatorDropdown("", "Opções da Teia");
-        WindowFrame.SetIcon((Button)menu.Children[0], FrameIcon.More, "Opções da Teia");
-        Button? colors = null;
-        colors = AddButton(options, WebColorCaption(), () =>
-        {
-            webColors = !webColors;
-            colors!.Content = WebColorCaption();
-            WebColorsChanged();
-            popup.IsOpen = false;
-        });
-        colors.ToolTip = "Nos discos, indica espaço livre. Nas pastas, indica a parcela do tamanho lógico do diretório em foco.";
-        AddButton(options, "Tamanho de exibição", () =>
-        {
-            popup.IsOpen = false;
-            webSizeVisible = !webSizeVisible;
-            if (webSizeControl is not Border control) return;
-            control.Visibility = webSizeVisible ? Visibility.Visible : Visibility.Collapsed;
-            if (webSizeVisible) Descendants<Slider>(control).FirstOrDefault()?.Focus();
-        });
-        bar.Children.Add(menu);
+        if (ViewMode == "Teia") ToolIcon(bar, FrameIcon.Refresh, "Repor posições da Teia", ResetWebPositions);
+        Button? options = null;
+        options = ToolIcon(bar, FrameIcon.More, "Opções da visualização", () => ShowMenu(options!, ExplorerMenu()));
         return bar;
     }
 
     private string WebColorCaption() => webColors ? "Desativar cores informativas" : "Ativar cores informativas";
+
+    private void ToggleWebColors()
+    {
+        webColors = !webColors;
+        WebColorsChanged();
+    }
+
+    private void ToggleWebSize()
+    {
+        webSizeVisible = !webSizeVisible;
+        if (webSizeControl is not Border control) return;
+        control.Visibility = webSizeVisible ? Visibility.Visible : Visibility.Collapsed;
+        if (webSizeVisible) Dispatcher.BeginInvoke(() => Descendants<Slider>(control).FirstOrDefault()?.Focus());
+    }
 
     private void WebColorsChanged()
     {
@@ -44,7 +39,7 @@ public sealed partial class Explorer
             ? data.Folders.Sum(folder => (double)folder.Size) + data.Files.Sum(file => (double)file.Size) : 0;
         foreach (var node in webNodes.Values)
         {
-            if (!webColors || node.Mark is not Mark mark) node.Dot.Background = accent;
+            if (!webColors || node.Mark is not Mark mark) node.Dot.Background = webNodeFill;
             else if (mark.Bytes is not long size) node.Dot.Background = mark.Color;
             else if (bytes <= 0) node.Dot.Background = comfortable;
             else
@@ -112,7 +107,7 @@ public sealed partial class Explorer
             node.Pull = node.Position - node.Anchor - node.Ambient;
             node.RevealAt = null;
         }
-        if (webRoot is not null) webRoot.Dot.Background = panel;
+        if (webRoot is not null) webRoot.Dot.Background = webCenterFill;
         TickWeb();
     }
 }

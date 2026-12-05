@@ -103,17 +103,17 @@ internal static partial class Program
             Require(storage.DirectoriesRead == scans, "Repor a Teia não repete a varredura");
             Console.WriteLine("PASS TEIA-ARRASTO-REALCE");
 
-            Click(OpenNavigatorPopup(window, "Opções da Teia"), "Ativar cores informativas");
+            ChooseViewOption(window, "Ativar cores informativas");
             var smallButton = WebProperty<Button>(smallNode, "Dot");
             var mediumButton = WebProperty<Button>(nodes[medium]!, "Dot");
             Require(largeButton.Background == (Brush)WebField(window, "critical")! &&
                 mediumButton.Background == (Brush)WebField(window, "low")! &&
                 smallButton.Background == (Brush)WebField(window, "comfortable")!, "Cores representam a participação por tamanho lógico");
-            Click(OpenNavigatorPopup(window, "Opções da Teia"), "Desativar cores informativas");
-            Require(largeButton.Background == (Brush)WebField(window, "accent")! &&
+            ChooseViewOption(window, "Desativar cores informativas");
+            Require(largeButton.Background == (Brush)WebField(window, "webNodeFill")! &&
                 smallButton.Background == largeButton.Background && mediumButton.Background == largeButton.Background,
                 "Desativar restaura o destaque único do tema");
-            Click(OpenNavigatorPopup(window, "Opções da Teia"), "Tamanho de exibição");
+            ChooseViewOption(window, "Tamanho de exibição");
             var slider = Find<Slider>(window, s => s.IsVisible && AutomationProperties.GetName(s) == "Tamanho de exibição");
             Require(slider.Template.FindName("PART_Track", slider) is System.Windows.Controls.Primitives.Track { Thumb: not null },
                 "Slider tem trilho e cursor temáticos");
@@ -145,6 +145,7 @@ internal static partial class Program
                 "O centro se move antes de revelar os filhos");
             WaitFor(() => WebField(window, "webFlight") is null && Elements<Button>(window).Any(b => Equals(b.Content, "Grande\n↑ Voltar")) &&
                 emerging.IsHitTestVisible && newDot.IsEnabled && emerging.Opacity > .99);
+            ChooseViewOption(window, "Mostrar painel de detalhes");
             WaitFor(() => Elements<ListView>(window).Any(list => list.Items.Cast<object>().Any(item => item.ToString()!.Contains("Dentro"))));
             Click(window, "Grande\n↑ Voltar");
             WaitFor(() => Elements<Button>(window).Any(b => AutomationProperties.GetName(b) == "Grande"));

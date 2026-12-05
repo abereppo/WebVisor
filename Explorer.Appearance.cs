@@ -16,6 +16,8 @@ public sealed partial class Explorer
     private Grid? settingsOverlay;
     private Brush themeBorder = Brushes.Gray;
     private Brush themeThumb = Brushes.Gray;
+    private Brush webCenterFill = Brushes.White;
+    private Brush webNodeFill = Brushes.LightGray;
 
     private void InitializeAppearance()
     {
@@ -40,6 +42,8 @@ public sealed partial class Explorer
         double contrast = preferences.Theme == "Alto contraste" || preferences.Theme == "Sistema" && SystemParameters.HighContrast ? .70 : .20;
         themeBorder = Mix(panel, foreground, contrast);
         themeThumb = Mix(panel, foreground, .46);
+        webCenterFill = Mix(surface, foreground, .89);
+        webNodeFill = Mix(foreground, accent, .26);
         SetThemeResources(this);
     }
 

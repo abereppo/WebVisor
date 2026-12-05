@@ -11,7 +11,7 @@ namespace WherePath;
 
 public sealed partial class Explorer
 {
-    private const double TreeWidth = 244;
+    private const double TreeWidth = 225;
     private Border? treeDrawer;
     private Border? treeSlot;
     private TreeView? folderTree;
@@ -25,26 +25,100 @@ public sealed partial class Explorer
     private bool drawerMoving;
     private double chartWidthBeforeSlide;
     private Button? treeToggle;
+    private Button? reopenTree;
     private Button? viewSelector;
     private bool focusViewSelector;
+    private readonly Stack<Location> historyBack = new();
+    private readonly Stack<Location> historyForward = new();
+    private sealed record Location(string? Path, string? Root);
 
     private FrameworkElement NavigatorBar()
     {
         drawerMoving = false;
         var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
         treeToggle = null;
+        reopenTree = null;
         if (ViewMode != "Árvore")
         {
-            treeToggle = AddButton(bar, "", ToggleTree);
-            UpdateTreeToggle();
+            reopenTree = ToolIcon(bar, FrameIcon.Sidebar, "Mostrar árvore", ToggleTree);
+            reopenTree.Visibility = treeHidden ? Visibility.Visible : Visibility.Collapsed;
         }
+        var back = ToolIcon(bar, FrameIcon.Left, "Voltar no histórico", () => UseHistory(historyBack, historyForward));
+        back.IsEnabled = historyBack.Any(HistoryAllowed);
+        var forward = ToolIcon(bar, FrameIcon.Right, "Avançar no histórico", () => UseHistory(historyForward, historyBack));
+        forward.IsEnabled = historyForward.Any(HistoryAllowed);
+        var search = ToolIcon(bar, FrameIcon.Search, "Buscar pasta", () => { if (settings is null && current is not null) FindFolder(); });
+        search.IsEnabled = current is not null;
         foreach (string name in new[] { "Arquivo", "Editar" })
         {
             var placeholder = AddButton(bar, name, () => { });
             placeholder.IsEnabled = false;
             placeholder.Foreground = muted;
+            placeholder.Background = Brushes.Transparent;
+            placeholder.Padding = new Thickness(8, 3, 8, 3);
         }
         return bar;
+    }
+
+    private static bool SameLocation(string? first, string? second) => first is null || second is null ? first == second : Storage.SameTarget(first, second);
+
+    private bool HistoryAllowed(Location item) => item.Path is null || Storage.Allowed(item.Path, preferences.Drives);
+
+    private void RememberLocation()
+    {
+        historyBack.Push(new(current, navigatorRoot));
+        historyForward.Clear();
+    }
+
+    private void UseHistory(Stack<Location> route, Stack<Location> opposite)
+    {
+        if (settings is not null) return;
+        while (route.TryPop(out var item))
+        {
+            if (!HistoryAllowed(item)) continue;
+            opposite.Push(new(current, navigatorRoot));
+            _ = NavigateCore(item.Path, item.Root, remember: false);
+            return;
+        }
+    }
+
+    private Button ToolIcon(Panel parent, FrameIcon icon, string label, Action click)
+    {
+        var control = AddButton(parent, "", click);
+        control.Padding = new Thickness(6, 5, 6, 5);
+        control.Margin = new Thickness(2, 2, 2, 2);
+        control.Background = Brushes.Transparent;
+        control.MouseEnter += (_, _) => control.Background = panel;
+        control.MouseLeave += (_, _) => control.Background = Brushes.Transparent;
+        WindowFrame.SetIcon(control, icon, label);
+        return control;
+    }
+
+    private FrameworkElement LocationButton()
+    {
+        Button? location = null;
+        location = Button("", () =>
+        {
+            var menu = new ContextMenu();
+            MenuAction(menu, "Este PC", () => _ = Navigate(null));
+            var ancestors = new Stack<string>();
+            for (string? item = current; item is not null; item = AtNavigatorRoot(item) ? null : ParentOf(item)) ancestors.Push(item);
+            foreach (string item in ancestors) MenuAction(menu, SourceName(item), () => _ = Navigate(item), !SameLocation(item, current));
+            if (current is string path)
+            {
+                menu.Items.Add(new Separator());
+                MenuAction(menu, "Copiar caminho atual", () => Clipboard.SetText(path));
+            }
+            ShowMenu(location!, menu);
+        });
+        WindowFrame.AddChevron(location, CurrentName());
+        location.MaxWidth = 240;
+        location.HorizontalAlignment = HorizontalAlignment.Left;
+        location.Background = Brushes.Transparent;
+        location.Foreground = muted;
+        location.ToolTip = current ?? "Escolher localização";
+        AutomationProperties.SetName(location, "Localização atual");
+        return location;
     }
 
     private FrameworkElement ViewMenu()
@@ -70,7 +144,7 @@ public sealed partial class Explorer
     private Border TreeDrawer()
     {
         var pane = TreePane();
-        var strip = new DockPanel { Width = TreeWidth, HorizontalAlignment = HorizontalAlignment.Right };
+        var strip = new DockPanel { Width = TreeWidth, HorizontalAlignment = HorizontalAlignment.Right, Background = background };
         if (ViewMode == "Teia")
         {
             folderGuide = CreateFolderGuide();
@@ -79,7 +153,7 @@ public sealed partial class Explorer
             RefreshFolderGuide();
         }
         strip.Children.Add(pane);
-        var drawer = new Border { Background = panel, Width = treeHidden ? 0 : TreeWidth, Child = strip,
+        var drawer = new Border { Background = background, Width = treeHidden ? 0 : TreeWidth, Child = strip,
             ClipToBounds = true, Visibility = treeHidden ? Visibility.Collapsed : Visibility.Visible };
         AutomationProperties.SetName(drawer, "Painel da árvore");
         return drawer;
@@ -97,26 +171,26 @@ public sealed partial class Explorer
         treeSlot = new Border { Margin = new Thickness(7, 0, 7, 0) };
         layout.Children.Add(treeSlot);
         RefreshFolderTree();
-        return new Border { Child = layout, Background = panel, CornerRadius = new CornerRadius(9), ClipToBounds = true };
+        return new Border { Child = layout, Background = panel, ClipToBounds = true, BorderBrush = themeBorder,
+            BorderThickness = new Thickness(0, 0, 1, 0) };
     }
 
     private void UpdateTreeToggle()
     {
-        if (treeToggle is null) return;
-        string caption = treeHidden ? "Mostrar árvore" : "Recolher árvore";
-        WindowFrame.SetIcon(treeToggle, FrameIcon.Sidebar, caption);
+        if (reopenTree is not null) reopenTree.Visibility = treeHidden ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ToggleTree()
     {
         if (treeDrawer is not Border drawer || settings is not null) return;
         StopGuideScroll();
-        if (!treeHidden && folderTree?.IsKeyboardFocusWithin == true) treeToggle?.Focus();
+        bool restoreFocus = reopenTree?.IsKeyboardFocused == true || treeDrawer.IsKeyboardFocusWithin;
         double start = drawer.Width;
         treeHidden = !treeHidden;
         UpdateTreeToggle();
         drawer.Visibility = Visibility.Visible;
         drawer.IsEnabled = !treeHidden;
+        if (restoreFocus) (treeHidden ? reopenTree : treeToggle)?.Focus();
         double target = treeHidden ? 0 : TreeWidth;
         if (!CanMove)
         {

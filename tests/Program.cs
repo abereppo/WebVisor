@@ -77,6 +77,7 @@ internal static partial class Program
             StartupChecks(checks, args);
             NavigatorSources(checks);
             WebChecks(checks, args);
+            MockupChecks(checks, args);
 
             window = new Explorer(storage, prefs, store,
                 () => [new(root, 256L << 30, 18L << 30), new("Z:\\", 1000L << 30, 448L << 30)]);
@@ -101,6 +102,7 @@ internal static partial class Program
             WaitFor(() => Elements<Button>(window).Any(b => AutomationProperties.GetName(b) == "Subpasta"));
             string folderTitle = Path.GetFileName(path);
             Require(Elements<TextBlock>(window).Any(t => t.Text == folderTitle), "Título da pasta");
+            ChooseViewOption(window, "Mostrar painel de detalhes");
             var list = Elements<ListView>(window).Single();
             list.SelectedItem = list.Items.Cast<object>().Single(item => item.ToString()!.Contains("download.pdf"));
             Pump();
@@ -145,12 +147,7 @@ internal static partial class Program
                 Elements<TextBlock>(window).Any(t => t.Text == folderTitle), "Apenas árvore amplia a árvore e mantém a pasta e a expansão");
             Console.WriteLine("PASS MODO-ARVORE");
             Capture(window, args, "arvore");
-            var more = Find<Button>(window, b => Equals(b.Content, "Mais"));
-            more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            more.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Mapa de armazenamento"))
-                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            more.ContextMenu.IsOpen = false;
-            Pump();
+            ChooseViewOption(window, "Mapa de armazenamento");
             Require(Elements<TextBlock>(window).Any(x => x.Text == "Mapa de armazenamento"), "Treemap acessível");
             Capture(window, args, "mapa");
             Console.WriteLine("PASS WP-24");
@@ -164,7 +161,7 @@ internal static partial class Program
             WaitFor(() => Elements<Button>(window).Any(b => Equals(b.Content, folderTitle + "\n↑ Voltar")));
             Console.WriteLine("PASS ALFA-04");
             Console.WriteLine("PASS ALFA-05");
-            WaitFor(() => Elements<Button>(window).Any(button => Equals(button.Content, "Atualizar")));
+            WaitFor(() => !Elements<Button>(window).Any(button => button.IsVisible && Equals(button.Content, "Cancelar leitura")));
             var backdropTree = Elements<TreeView>(window).Single();
             long readsBeforeSettings = storage.DirectoriesRead;
             ClickNamed(window, "Configurações");

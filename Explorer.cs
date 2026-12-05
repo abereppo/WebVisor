@@ -29,6 +29,8 @@ public sealed partial class Explorer : Window
     private Canvas? chartCanvas;
     private Border? chartHost;
     private TextBlock? partialNotice;
+    private Button? cancelReading;
+    private bool webDetailsOpen;
     private bool windowClosed;
     private Entry? selected;
     private Origin? selectedOrigin;
@@ -55,6 +57,8 @@ public sealed partial class Explorer : Window
         if (startup is not null)
         {
             current = startup.Path;
+            if (!RemoteSources.IsVirtual(startup.Path) && Path.GetPathRoot(startup.Path) == startup.Path)
+                navigatorRoot = startup.Path;
             snapshot = startup.Snapshot;
             preferences.Configured = true;
             if (!preferences.Drives.Any(path => Storage.SameTarget(path, startup.Path)))
@@ -131,7 +135,7 @@ public sealed partial class Explorer : Window
             "Claro" => ["#FFFFFF", "#EDF2F8", "#F7F9FC", "#142238", "#475975", "#1756B6", "#805300", "#AD2438"],
             "Escuro" => ["#181818", "#252525", "#202020", "#F3F3F3", "#C1C1C1", "#8BB8FF", "#FFD180", "#FF9698"],
             "Alto contraste" => ["#000000", "#121212", "#000000", "#FFFFFF", "#FFFFFF", "#00E5FF", "#FFF200", "#FF315A"],
-            _ => ["#101827", "#192538", "#111B2C", "#EFF5FF", "#A6B9D3", "#76AEFF", "#FFD180", "#FF9698"]
+            _ => ["#151820", "#252932", "#1C2028", "#F2F4F8", "#A8B2C0", "#7AAEFF", "#FFD180", "#FF9698"]
         };
         comfortable = Paint(colors[5]);
         background = Paint(Custom("Fundo", colors[0]));
@@ -165,13 +169,14 @@ public sealed partial class Explorer : Window
         chartCanvas = null;
         chartHost = null;
         partialNotice = null;
+        cancelReading = null;
         Palette();
         PublishPalette();
         Background = background;
         Foreground = foreground;
         var shell = new DockPanel();
         Content = shell;
-        var menuBar = WindowFrame.Bar(this, surface, foreground, NavigatorBar(), resizable: true);
+        var menuBar = WindowFrame.Bar(this, background, foreground, NavigatorBar(), resizable: true);
         DockPanel.SetDock(menuBar, Dock.Top);
         shell.Children.Add(menuBar);
         workspace = new Grid();
@@ -224,15 +229,26 @@ public sealed partial class Explorer : Window
         .Where(d => preferences.Drives.Any(path => Storage.SameTarget(path, d.Path)))
         .DistinctBy(d => Storage.TargetKey(d.Path)).ToArray();
 
-    private string SourceName(string path) => RemoteSources.IsVirtual(path)
-        ? portableDevices.FirstOrDefault(d => d.Path == path)?.Name ?? preferences.PortableLabels.GetValueOrDefault(path) ??
-          (path.StartsWith("mtp:", StringComparison.OrdinalIgnoreCase) ? "Dispositivo MTP" : RemoteSources.Name(path))
-        : Path.GetFileName(Path.TrimEndingDirectorySeparator(path)) is { Length: > 0 } name ? name : path;
+    private string SourceName(string path)
+    {
+        if (RemoteSources.IsVirtual(path)) return portableDevices.FirstOrDefault(d => d.Path == path)?.Name ??
+            preferences.PortableLabels.GetValueOrDefault(path) ??
+            (path.StartsWith("mtp:", StringComparison.OrdinalIgnoreCase) ? "Dispositivo MTP" : RemoteSources.Name(path));
+        var disk = knownDrives.FirstOrDefault(volume => SameLocation(volume.Path, path));
+        if (disk is not null) return disk.Name;
+        string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        return name.Length > 0 ? name : path.Length == 3 && path[1] == ':' ? $"Disco {path[..2]}" : path;
+    }
 
-    private async Task Navigate(string? path)
+    private Task Navigate(string? path) => NavigateCore(path, navigatorRoot);
+
+    private async Task NavigateCore(string? path, string? root, bool remember = true)
     {
         if (webVisit is not null && webVisit.Target != path) webVisit = null;
-        if (navigatorRoot is not null && (path is null || !Storage.Within(path, navigatorRoot))) navigatorRoot = null;
+        if (root is not null && (path is null || !Storage.Within(path, root) || !Storage.Allowed(root, preferences.Drives))) root = null;
+        if (!SameLocation(current, path)) webDetailsOpen = false;
+        if (remember && (!SameLocation(current, path) || !SameLocation(navigatorRoot, root))) RememberLocation();
+        navigatorRoot = root;
         scan?.Cancel();
         mapWork?.Cancel();
         current = path;
@@ -328,13 +344,17 @@ public sealed partial class Explorer : Window
     {
         if (partialNotice is null) return;
         int skipped = snapshot?.Skipped ?? 0;
-        partialNotice.Visibility = !loading && skipped > 0 ? Visibility.Visible : Visibility.Collapsed;
-        partialNotice.Text = skipped == 1 ? "1 item ignorado. Tamanho parcial." : $"{skipped} itens ignorados. Tamanho parcial.";
+        string? text = loading ? "Calculando tamanhos…" : readError ?? (skipped == 0 ? null :
+            skipped == 1 ? "1 item ignorado. Tamanho parcial." : $"{skipped} itens ignorados. Tamanho parcial.");
+        partialNotice.Text = text ?? "";
+        partialNotice.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
+        if (cancelReading is not null) cancelReading.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RefreshDetails()
     {
         if (windowClosed || explorerBody is null) return;
+        ArrangeDetails(explorerBody);
         var previous = FindList(explorerBody);
         var oldScroll = previous is not null ? Descendants<ScrollViewer>(previous).FirstOrDefault() : null;
         double offset = oldScroll?.VerticalOffset ?? 0;
@@ -371,48 +391,30 @@ public sealed partial class Explorer : Window
 
     private Grid ExplorerView()
     {
-        var view = new Grid { Margin = new Thickness(15, 12, 15, 14) };
+        var view = new Grid();
+        view.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         view.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         view.RowDefinitions.Add(new RowDefinition());
-        var header = new DockPanel { Margin = new Thickness(0, 1, 0, 4), LastChildFill = true };
+        var header = new DockPanel { Margin = new Thickness(7, 2, 8, 3), LastChildFill = true };
+        var actions = ViewActions();
+        DockPanel.SetDock(actions, Dock.Right);
+        header.Children.Add(actions);
         var modes = ViewMenu();
         modes.HorizontalAlignment = HorizontalAlignment.Left;
-        var title = new StackPanel();
-        var crumbs = new WrapPanel();
-        AddButton(crumbs, "Este PC", () => _ = Navigate(null));
-        if (current is not null)
-        {
-            var ancestors = new Stack<string>();
-            for (string? item = current; item is not null; item = AtNavigatorRoot(item) ? null : ParentOf(item)) ancestors.Push(item);
-            foreach (string item in ancestors)
-            {
-                crumbs.Children.Add(Label("›", 13, muted));
-                var step = AddButton(crumbs, SourceName(item), () => _ = Navigate(item));
-                step.MaxWidth = 160;
-                step.ContentTemplate = CaptionTemplate(TextWrapping.NoWrap);
-                step.ToolTip = item;
-            }
-        }
-        title.Children.Add(crumbs);
-        title.Children.Add(Label(CurrentName(), 21, foreground, true));
-        header.Children.Add(title);
-        var heading = new StackPanel();
-        var viewBar = new DockPanel();
-        if (ViewMode == "Teia")
-        {
-            var actions = WebActions();
-            DockPanel.SetDock(actions, Dock.Right);
-            viewBar.Children.Add(actions);
-        }
-        viewBar.Children.Add(modes);
-        heading.Children.Add(viewBar);
-        heading.Children.Add(header);
-        heading.Children.Add(CommandBar());
-        partialNotice = Label("", 13, muted);
-        partialNotice.Margin = new Thickness(0, 0, 0, 8);
-        heading.Children.Add(partialNotice);
+        DockPanel.SetDock(modes, Dock.Left);
+        header.Children.Add(modes);
+        header.Children.Add(LocationButton());
+        view.Children.Add(header);
+        var status = new DockPanel { Margin = new Thickness(10, 0, 10, 0) };
+        cancelReading = Button("Cancelar leitura", CancelReading);
+        DockPanel.SetDock(cancelReading, Dock.Right);
+        status.Children.Add(cancelReading);
+        partialNotice = Label("", 12, muted);
+        partialNotice.VerticalAlignment = VerticalAlignment.Center;
+        status.Children.Add(partialNotice);
         RefreshPartialNotice();
-        view.Children.Add(heading);
+        Grid.SetRow(status, 1);
+        view.Children.Add(status);
         var body = new Grid();
         body.ColumnDefinitions.Add(new ColumnDefinition());
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(preferences.Details ? 304 : 0) });
@@ -422,7 +424,12 @@ public sealed partial class Explorer : Window
             body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(preferences.Details ? 1 : 0, GridUnitType.Star) });
             body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(2, GridUnitType.Star) });
         }
-        Grid.SetRow(body, 1);
+        if (ViewMode == "Teia")
+        {
+            Grid.SetRowSpan(body, 3);
+            System.Windows.Controls.Panel.SetZIndex(body, -1);
+        }
+        else Grid.SetRow(body, 2);
         view.Children.Add(body);
         explorerBody = body;
 
@@ -439,23 +446,55 @@ public sealed partial class Explorer : Window
         var chart = new Grid();
         chart.Children.Add(canvas);
         if (ViewMode == "Teia") chart.Children.Add(WebSizeControl());
-        var graphicCard = new Border { Background = surface, CornerRadius = new CornerRadius(14),
-            Margin = new Thickness(0, 0, 12, 0), Child = chart };
+        var graphicCard = new Border { Background = surface, CornerRadius = new CornerRadius(8), Child = chart };
         chartCanvas = canvas;
         chartHost = graphicCard;
         canvas.SizeChanged += (_, _) => ResizeChart(canvas);
         if (body.RowDefinitions.Count > 0) Grid.SetRow(graphicCard, 1);
         body.Children.Add(graphicCard);
+        ArrangeDetails(body);
         AddDetails(body);
         return view;
     }
 
     private void AddDetails(Grid body)
     {
-        if (!preferences.Details) return;
+        if (!DetailsVisible) return;
         var details = DetailPanel();
         if (body.RowDefinitions.Count == 0) Grid.SetColumn(details, 1);
+        if (ViewMode == "Teia") details.Margin = new Thickness(0, 41, 10, 12);
         body.Children.Add(details);
+    }
+
+    private bool DetailsVisible => preferences.Details && (ViewMode != "Teia" || webDetailsOpen);
+
+    private void ArrangeDetails(Grid body)
+    {
+        if (body.RowDefinitions.Count == 0) body.ColumnDefinitions[1].Width = new GridLength(DetailsVisible ? 304 : 0);
+        if (chartHost is null || ViewMode == "Árvore") return;
+        chartHost.Margin = ViewMode == "Teia"
+            ? DetailsVisible ? new Thickness(10, 41, 10, 12) : new Thickness(54, 10, 88, 14)
+            : new Thickness(10, 0, 10, 12);
+    }
+
+    private void ToggleDetails()
+    {
+        if (ViewMode != "Teia")
+        {
+            Change(() => preferences.Details = !preferences.Details);
+            return;
+        }
+        webDetailsOpen = !DetailsVisible;
+        if (webDetailsOpen && !preferences.Details) { preferences.Details = true; Save(); }
+        RefreshDetails();
+    }
+
+    private void CancelReading()
+    {
+        scan?.Cancel();
+        loading = false;
+        readError = "Varredura cancelada. Resultados parciais.";
+        UpdateExplorer();
     }
 
     private string CurrentName() => current is null ? "Unidades" : SourceName(current);
@@ -477,13 +516,21 @@ public sealed partial class Explorer : Window
         var top = Panel(Brushes.Transparent, 12);
         DockPanel.SetDock(top, Dock.Top);
         root.Children.Add(top);
-        top.Children.Add(Label(current is null ? "Unidades selecionadas" : "Conteúdo da pasta", 18, foreground, true));
+        var title = new DockPanel();
+        if (ViewMode == "Teia")
+        {
+            var close = Button("", ToggleDetails);
+            WindowFrame.SetIcon(close, FrameIcon.Close, "Fechar detalhes");
+            DockPanel.SetDock(close, Dock.Right);
+            title.Children.Add(close);
+        }
+        title.Children.Add(Label(current is null ? "Unidades selecionadas" : "Conteúdo da pasta", 16, foreground, true));
+        top.Children.Add(title);
         if (loading)
         {
             string status = snapshot is null ? "Listando pastas…" :
                 $"Calculando tamanhos · {snapshot.Measured}/{snapshot.Discovered} pastas";
             top.Children.Add(Label(status, 13, muted));
-            AddButton(top, "Cancelar", () => { scan?.Cancel(); loading = false; readError = "Varredura cancelada. Resultados parciais."; UpdateExplorer(); });
         }
         else if (readError is not null) top.Children.Add(Label(readError, 13, muted));
         if (current is not null && !loading) AddButton(top, "Atualizar", () => { storage.Invalidate(); _ = Navigate(current); });
@@ -615,6 +662,7 @@ public sealed partial class Explorer : Window
 
     private async Task SelectEntry(Entry entry)
     {
+        if (ViewMode == "Teia") webDetailsOpen = true;
         selected = entry;
         selectedOrigin = null;
         RefreshDetails();
@@ -820,7 +868,7 @@ public sealed partial class Explorer : Window
             "Escuro" => ["#181818", "#8BB8FF", "#FF9698"],
             "Alto contraste" => ["#000000", "#00E5FF", "#FF315A"],
             "Sistema" => ["#EDF2F8", "#1756B6", "#151F31"],
-            _ => ["#111B2C", "#76AEFF", "#FF9698"]
+            _ => ["#1C2028", "#7AAEFF", "#FF9698"]
         };
         var card = new FrameworkElementFactory(typeof(StackPanel));
         var strip = new FrameworkElementFactory(typeof(Border));
