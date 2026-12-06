@@ -19,6 +19,10 @@ public sealed partial class Explorer : Window
     private readonly Storage storage;
     private readonly Preferences preferences;
     private readonly PreferenceStore store;
+    private readonly string? startupPath;
+    private readonly Border explorerSurface = new();
+    private string? renderedTheme;
+    private bool renderedMotion;
     private IReadOnlyList<Volume> knownDrives = [];
     private IReadOnlyList<Volume> portableDevices = [];
     private CancellationTokenSource? scan;
@@ -30,6 +34,7 @@ public sealed partial class Explorer : Window
     private Border? chartHost;
     private ScaleTransform? columnRise;
     private TextBlock? partialNotice;
+    private Button? locationSelector;
     private Button? cancelReading;
     private bool webDetailsOpen;
     private FrameworkElement? closingDetails;
@@ -56,6 +61,7 @@ public sealed partial class Explorer : Window
         this.storage = storage;
         this.preferences = preferences;
         this.store = store;
+        startupPath = startup?.Path;
         if (startup is not null)
         {
             current = startup.Path;
@@ -68,6 +74,7 @@ public sealed partial class Explorer : Window
         }
         if (drives is not null) knownDrives = drives();
         Title = "WebVisor";
+        Icon = App.WindowIcon;
         Width = 1264;
         Height = 784;
         MinWidth = 840;
@@ -75,6 +82,7 @@ public sealed partial class Explorer : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         FontFamily = App.InterfaceFont;
         InitializeAppearance();
+        Content = explorerSurface;
         AllowDrop = true;
         DragOver += (_, e) =>
         {
@@ -118,7 +126,13 @@ public sealed partial class Explorer : Window
     private bool CanMove => UiMotion.Enabled(preferences.Motion);
 
     private void SystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs args) =>
-        Dispatcher.InvokeAsync(() => { if (preferences.Theme == "Sistema" || preferences.Motion == "Sistema") Render(); });
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (windowClosed) return;
+            if ((preferences.Theme == "Sistema" && EffectiveTheme() != renderedTheme) ||
+                (preferences.Motion == "Sistema" && CanMove != renderedMotion))
+                Render();
+        });
 
     private static Brush Paint(string hex)
     {
@@ -127,15 +141,16 @@ public sealed partial class Explorer : Window
         return result;
     }
 
-    private void Palette()
+    private string EffectiveTheme()
     {
-        string theme = preferences.Theme;
-        if (theme == "Sistema")
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-            theme = SystemParameters.HighContrast ? "Alto contraste" :
-                key?.GetValue("AppsUseLightTheme") is 0 ? "Escuro" : "Claro";
-        }
+        if (preferences.Theme != "Sistema") return preferences.Theme;
+        if (SystemParameters.HighContrast) return "Alto contraste";
+        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        return key?.GetValue("AppsUseLightTheme") is 0 ? "Escuro" : "Claro";
+    }
+
+    private void Palette(string theme)
+    {
         string[] colors = theme switch
         {
             "Claro" => ["#FFFFFF", "#EDF2F8", "#F7F9FC", "#142238", "#475975", "#1756B6", "#805300", "#AD2438"],
@@ -173,19 +188,23 @@ public sealed partial class Explorer : Window
         if (treeSlot is not null) treeSlot.Child = null;
         treeSlot = null;
         viewSelector = null;
+        treeDepthToggle = null;
         explorerBody = null;
         closingDetails = null;
         webPanelFrame = null;
         chartCanvas = null;
         chartHost = null;
         partialNotice = null;
+        locationSelector = null;
         cancelReading = null;
-        Palette();
+        renderedTheme = EffectiveTheme();
+        renderedMotion = CanMove;
+        Palette(renderedTheme);
         PublishPalette();
         Background = background;
+        explorerSurface.Background = background;
         Foreground = foreground;
         var shell = new DockPanel();
-        Content = shell;
         var menuBar = WindowFrame.Bar(this, background, topBarInk ?? foreground, NavigatorBar(), resizable: true, showTitle: false);
         DockPanel.SetDock(menuBar, Dock.Top);
         shell.Children.Add(menuBar);
@@ -203,6 +222,7 @@ public sealed partial class Explorer : Window
         layout.Children.Add(explorer);
         if (saveError is not null) AddSaveNotice(layout);
         workspace.Children.Add(layout);
+        explorerSurface.Child = shell;
         if (settings is not null) ShowSettings();
         else if (focusViewSelector) viewSelector?.Focus();
         focusViewSelector = false;
@@ -365,10 +385,17 @@ public sealed partial class Explorer : Window
     {
         if (partialNotice is null) return;
         int skipped = snapshot?.Skipped ?? 0;
-        string? text = loading ? "Calculando tamanhos…" : readError ?? (skipped == 0 ? null :
-            skipped == 1 ? "1 item ignorado. Tamanho parcial." : $"{skipped} itens ignorados. Tamanho parcial.");
+        string? text = loading ? "Calculando tamanhos…" : readError;
         partialNotice.Text = text ?? "";
         partialNotice.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
+        if (locationSelector is not null)
+        {
+            string? partial = skipped == 0 ? null :
+                skipped == 1 ? "1 item ignorado. Tamanho parcial." : $"{skipped} itens ignorados. Tamanho parcial.";
+            string path = current ?? "Escolher localização";
+            locationSelector.ToolTip = partial is null ? path : $"{path}\n{partial}";
+            AutomationProperties.SetHelpText(locationSelector, partial ?? "");
+        }
         if (cancelReading is not null) cancelReading.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -464,7 +491,7 @@ public sealed partial class Explorer : Window
         modes.HorizontalAlignment = HorizontalAlignment.Left;
         DockPanel.SetDock(modes, Dock.Left);
         localTools.Children.Add(modes);
-        localTools.Children.Add(LocationButton());
+        localTools.Children.Add(locationSelector = LocationButton());
         header.Children.Add(localTools);
         view.Children.Add(header);
         var status = new DockPanel { Margin = new Thickness(10, 0, 10, 0) };
@@ -623,7 +650,7 @@ public sealed partial class Explorer : Window
             top.Children.Add(Label(status, 13, muted));
         }
         else if (readError is not null) top.Children.Add(Label(readError, 13, muted));
-        if (current is not null && !loading) AddButton(top, "Atualizar", () => { storage.Invalidate(); _ = Navigate(current); });
+        if (current is not null && !loading) AddButton(top, "Atualizar", RefreshReading);
         if (selected is { Folder: false } file)
         {
             top.Children.Add(Label(file.Name, 15, foreground, true));
@@ -834,7 +861,7 @@ public sealed partial class Explorer : Window
         double max = Math.Max(1, marks.Take(count).Max(m => m.Size) * 1.15);
         Put(canvas, Label(current is null ? "Espaço ocupado por unidade" :
             preferences.Metric == Metric.Logical ? "Espaço ocupado por pasta" : MetricName() + " por pasta",
-            18, foreground, true), 18, 12);
+            18, foreground, true), 12, 12);
         for (int tick = 0; tick <= 4; tick++)
         {
             double y = baseline - tick * range / 4;
@@ -870,8 +897,6 @@ public sealed partial class Explorer : Window
             Put(canvas, caption, x, baseline + 5);
         }
         if (current is null) Put(canvas, DiskLegend(), 12, height - 33);
-        else Put(canvas, Label(marks.Length > count ? $"Mostrando {count} itens. Veja todos na lista." :
-            "Selecione uma coluna para abrir a pasta.", 12, muted), 12, height - 29);
     }
 
     private CheckBox Check(string name, bool active) => new()

@@ -6,7 +6,7 @@ Gerenciador de armazenamento para Windows que mostra o que ocupa espaço, permit
 
 O Gráfico anima a subida das barras ao abrir a visualização ou trocar de pasta e fica alinhado com o painel de conteúdo. Os menus contextuais têm divisórias mais discretas e os rótulos ficam mais perto da borda esquerda. A interface usa Cascadia Code e respeita a preferência de movimento reduzido.
 
-A primeira etapa prepara a navegação na abertura. Cada sessão começa com uma tela que conta as pastas visitadas e os itens ignorados enquanto o WebVisor lê o disco onde o Windows está instalado. Ao terminar, o explorador abre nesse disco com os totais disponíveis. Se uma pasta estiver inacessível, os dados disponíveis aparecem com um aviso acima da visualização, inclusive com o painel de detalhes oculto. Se a raiz falhar, a tela oferece **Tentar novamente** e **Sair**.
+A primeira etapa prepara a navegação na abertura. Cada sessão começa com uma tela que conta as pastas visitadas e os itens ignorados enquanto o WebVisor lê o disco onde o Windows está instalado. Ao terminar, o explorador abre nesse disco com os totais disponíveis. Quando a leitura é parcial, passe o cursor sobre a localização atual para consultar o aviso. Se a raiz falhar, a tela oferece **Tentar novamente** e **Sair**.
 
 Os totais das pastas ficam em memória durante a sessão. Ao navegar sem filtros pelo disco já lido, o WebVisor lista apenas o nível atual e recupera os totais dos descendentes. **Atualizar** descarta os totais guardados. Use **Cancelar** na tela inicial para sair durante a leitura. A seleção de outros discos e fontes permanece nas configurações.
 

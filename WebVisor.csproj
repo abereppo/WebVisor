@@ -3,6 +3,7 @@
     <OutputType>WinExe</OutputType>
     <RootNamespace>WherePath</RootNamespace>
     <Product>WebVisor</Product>
+    <ApplicationIcon>Assets/WebVisor.ico</ApplicationIcon>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
@@ -16,5 +17,6 @@
     <EmbeddedResource Include="licenses/PDFsharp.txt" />
     <EmbeddedResource Include="licenses/CascadiaCode.txt" />
     <Resource Include="Fonts/CascadiaCode.ttf" />
+    <Resource Include="Assets/WebVisor.ico" />
   </ItemGroup>
 </Project>

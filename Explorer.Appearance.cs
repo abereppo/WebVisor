@@ -88,15 +88,21 @@ public sealed partial class Explorer
         window.FontFamily = FontFamily;
         SetThemeResources(window);
         window.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = ThemeUri });
+        var fill = window.Background;
         WindowFrame.Attach(window, resizable: false);
-        var shell = new DockPanel { Background = outline is null ? window.Background : Brushes.Transparent };
+        if (outline is not null)
+        {
+            window.AllowsTransparency = true;
+            window.Background = Brushes.Transparent;
+        }
+        var shell = new DockPanel { Background = outline is null ? fill : Brushes.Transparent };
         var bar = WindowFrame.Bar(window, outline is null ? panel : Brushes.Transparent, foreground);
         DockPanel.SetDock(bar, Dock.Top);
         shell.Children.Add(bar);
         shell.Children.Add(content);
         window.Content = outline is null ? shell : new Border
         {
-            Child = shell, Background = window.Background, BorderBrush = outline,
+            Child = shell, Background = fill, BorderBrush = outline,
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14)
         };
         UiMotion.AnimateWindow(window, () => CanMove);
