@@ -61,7 +61,8 @@ internal static partial class Program
                 Elements<TextBlock>(explorer).Any(text => text.Text == Path.GetFileName(source)),
                 "Explorador abre na raiz medida com totais imediatos");
             Console.WriteLine("PASS INIT-03");
-            Require(Elements<TextBlock>(explorer).Any(text => text.IsVisible && text.Text == "1 item ignorado. Tamanho parcial.") &&
+            Require(Elements<Button>(explorer).Any(button => AutomationProperties.GetName(button) == "Localização atual" &&
+                AutomationProperties.GetHelpText(button) == "1 item ignorado. Tamanho parcial.") &&
                 loading.Completion.Result?.Snapshot.Skipped == 1 && !Elements<ListView>(explorer).Any(),
                 "Leitura parcial sinalizada com painel de detalhes oculto e pasta acessível visível");
             Console.WriteLine("PASS INIT-05");

@@ -36,6 +36,16 @@ internal static partial class Program
         Explorer? window = null;
         try
         {
+            if (args.LastOrDefault() == "--mockup-only")
+            {
+                MockupChecks(workspace, args[..^1]);
+                return 0;
+            }
+            if (args.LastOrDefault() == "--navigator-only")
+            {
+                NavigatorSources(workspace);
+                return 0;
+            }
             MotionChecks();
             try { storage.Scan(path, [], default); throw new InvalidOperationException("Leitura fora da seleção."); }
             catch (UnauthorizedAccessException) { }
@@ -177,8 +187,8 @@ internal static partial class Program
             ClickRoot();
             WaitFor(() => rootItem.IsExpanded && branch.IsExpanded && rootSubtree.IsVisible && rootSubtree.Opacity == 1);
             Console.WriteLine("PASS ARVORE-VISUAL");
-            Require(!Find<Button>(window, b => Equals(b.Content, "Arquivo")).IsEnabled &&
-                !Find<Button>(window, b => Equals(b.Content, "Editar")).IsEnabled, "Menus superiores aguardam ações");
+            Require(Find<Button>(window, b => Equals(b.Content, "Arquivo")).IsEnabled &&
+                Find<Button>(window, b => Equals(b.Content, "Editar")).IsEnabled, "Menus superiores oferecem ações");
             ChooseView(window, "Gráfico");
             Console.WriteLine("PASS MODO-MENU");
             Require(Elements<TextBlock>(window).Any(t => t.Text == folderTitle) &&
@@ -365,18 +375,25 @@ internal static partial class Program
 
     private static void ChooseView(Window window, string caption, bool reducedMotion = false)
     {
-        Find<Button>(window, b => AutomationProperties.GetName(b).StartsWith("Visualização atual:"))
-            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        var popup = Find<Popup>(window, candidate => candidate.IsOpen);
-        Require(popup.Placement == PlacementMode.Bottom &&
-            popup.PopupAnimation == (reducedMotion ? PopupAnimation.None : PopupAnimation.Fade),
-            "O seletor se abre para baixo e respeita o modo de movimento");
-        if (reducedMotion) Require(popup.Child.RenderTransform.Value.IsIdentity, "Movimento reduzido mantém o menu imóvel");
-        else WaitFor(() => popup.Child.RenderTransform is TranslateTransform);
-        Require(Elements<Button>(popup.Child).Select(b => b.Content?.ToString()).SequenceEqual(["Teia", "Gráfico", "Apenas árvore"]),
+        var selector = Find<Button>(window, b => AutomationProperties.GetName(b).StartsWith("Visualização atual:"));
+        selector.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Pump();
+        var menu = selector.ContextMenu;
+        Require(menu.Placement == PlacementMode.Bottom && menu.IsOpen && menu.RenderTransform.Value.IsIdentity &&
+            LogicalTreeHelper.GetParent(menu) is Popup { PopupAnimation: PopupAnimation.None },
+            "O seletor de visualização abre instantaneamente para baixo");
+        var arrow = HeaderArrow(selector);
+        Require(reducedMotion ? arrow.Angle == 180 && !arrow.HasAnimatedProperties : arrow.HasAnimatedProperties,
+            "A seta indica o menu aberto e respeita a preferência de movimento");
+        var choices = menu.Items.OfType<MenuItem>().ToArray();
+        Require(choices.Select(item => item.Header?.ToString()).SequenceEqual(["Teia", "Gráfico", "Apenas árvore"]),
             "O seletor oferece os três modos de visualização");
-        Click(popup.Child, caption);
+        choices.Single(item => Equals(item.Header, caption)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Pump();
     }
+
+    private static RotateTransform HeaderArrow(Button selector) =>
+        (RotateTransform)((DockPanel)selector.Content).Children[0].RenderTransform;
 
     private static void MotionChecks()
     {

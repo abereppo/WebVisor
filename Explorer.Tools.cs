@@ -28,6 +28,40 @@ public sealed partial class Explorer
         menu.IsOpen = true;
     }
 
+    private ContextMenu ArchiveMenu()
+    {
+        var menu = new ContextMenu { BorderBrush = SubtleOutline };
+        MenuAction(menu, "Abrir pasta…", AddFolderSourceAndOpen);
+        MenuAction(menu, "Nova pasta…", NewFolder, current is not null && !RemoteSources.IsVirtual(current));
+        MenuAction(menu, "Atualizar leitura", RefreshReading, current is not null && !loading);
+        AddMenuSeparator(menu);
+        MenuAction(menu, "Exportar nível atual em PDF…", () => _ = SaveReport(false), !loading);
+        MenuAction(menu, "Exportar pasta e subpastas em PDF…", () => _ = SaveReport(true), current is not null && !loading);
+        AddMenuSeparator(menu);
+        MenuAction(menu, "Sair", Close);
+        return menu;
+    }
+
+    private ContextMenu EditMenu()
+    {
+        var menu = new ContextMenu { BorderBrush = SubtleOutline };
+        string? path = selected?.Path ?? current;
+        MenuAction(menu, "Copiar caminho", () => Clipboard.SetText(path!), enabled: path is not null);
+        AddMenuSeparator(menu);
+        MenuAction(menu, "Buscar pasta na árvore…", FindFolder, current is not null);
+        MenuAction(menu, "Filtrar…", EditFilter, check: filter != new ScanFilter());
+        MenuAction(menu, "Ordenar e formatar…", ViewOptions);
+        AddMenuSeparator(menu);
+        MenuAction(menu, "Configurações…", OpenSettings);
+        return menu;
+    }
+
+    private void RefreshReading()
+    {
+        storage.Invalidate();
+        _ = Navigate(current);
+    }
+
     private ContextMenu ExplorerMenu()
     {
         var menu = new ContextMenu();
@@ -48,7 +82,7 @@ public sealed partial class Explorer
         menu.Items.Add(metric);
         menu.Items.Add(ReportMenu());
         AddMenuSeparator(menu);
-        MenuAction(menu, "Atualizar leitura", () => { storage.Invalidate(); _ = Navigate(current); }, current is not null);
+        MenuAction(menu, "Atualizar leitura", RefreshReading, current is not null);
         MenuAction(menu, "Buscar pasta na árvore", FindFolder, current is not null);
         MenuAction(menu, "Expandir árvore…", ExpandOptions, !treeHidden || ViewMode == "Árvore");
         MenuAction(menu, "Abrir pasta pai", Up, current is not null && !AtNavigatorRoot(current));
@@ -278,9 +312,8 @@ public sealed partial class Explorer
         {
             if (depth.SelectedIndex == 4 && !Confirm("Expandir todas as pastas disponíveis? Em discos grandes essa operação pode demorar."))
                 return;
-            treeDepth = depth.SelectedIndex == 4 ? int.MaxValue : Math.Max(0, depth.SelectedIndex);
             window.Close();
-            if (folderTree is not null) ApplyFolderTreeDepth(folderTree.Items);
+            SetFolderTreeDepth(depth.SelectedIndex == 4 ? int.MaxValue : Math.Max(0, depth.SelectedIndex));
         }, true);
         window.ShowDialog();
     }
@@ -322,7 +355,7 @@ public sealed partial class Explorer
             ResizeMode = ResizeMode.NoResize, Background = background, Foreground = foreground };
         var body = Panel(background, 24);
         FrameDialog(window, new ScrollViewer { Content = body, MaxHeight = Math.Max(300, WorkAreaHeight() - 85),
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, SubtleOutline);
         return (window, body);
     }
 

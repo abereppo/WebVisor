@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shell;
 using System.Windows.Threading;
 
 namespace WherePath;
@@ -32,6 +33,7 @@ public sealed partial class Explorer
     private ScaleTransform? drawerChartScale;
     private Button? treeToggle;
     private Button? viewSelector;
+    private Button? treeDepthToggle;
     private bool focusViewSelector;
     private static readonly Thickness HeaderMenuItemMargin = new(0, 2, 0, 2);
     private readonly Stack<Location> historyBack = new();
@@ -49,17 +51,19 @@ public sealed partial class Explorer
         treeToggle.IsEnabled = ViewMode != "Árvore";
         var back = ToolIcon(bar, FrameIcon.Left, "Voltar no histórico", () => UseHistory(historyBack, historyForward));
         back.IsEnabled = historyBack.Any(HistoryAllowed);
+        if (!back.IsEnabled) back.ToolTip = "Nenhuma localização anterior";
         var forward = ToolIcon(bar, FrameIcon.Right, "Avançar no histórico", () => UseHistory(historyForward, historyBack));
         forward.IsEnabled = historyForward.Any(HistoryAllowed);
+        if (!forward.IsEnabled) forward.ToolTip = "Nenhuma localização seguinte";
         var search = ToolIcon(bar, FrameIcon.Search, "Buscar pasta", () => { if (settings is null && current is not null) FindFolder(); });
         search.IsEnabled = current is not null;
-        foreach (string name in new[] { "Arquivo", "Editar" })
+        foreach (var (name, createMenu) in new (string, Func<ContextMenu>)[] { ("Arquivo", ArchiveMenu), ("Editar", EditMenu) })
         {
-            var placeholder = AddButton(bar, name, () => { });
-            placeholder.IsEnabled = false;
-            placeholder.Foreground = muted;
-            placeholder.Background = Brushes.Transparent;
-            placeholder.Padding = new Thickness(8, 3, 8, 3);
+            Button? trigger = null;
+            trigger = AddButton(bar, name, () => ShowMenu(trigger!, createMenu()));
+            trigger.Foreground = muted;
+            ApplyToolbarHover(trigger);
+            trigger.Padding = new Thickness(8, 3, 8, 3);
         }
         if (topBarInk is not null)
             foreach (var button in bar.Children.OfType<Button>()) button.Foreground = topBarInk;
@@ -93,20 +97,58 @@ public sealed partial class Explorer
         var control = AddButton(parent, "", click);
         control.Padding = new Thickness(6, 5, 6, 5);
         control.Margin = new Thickness(2, 2, 2, 2);
-        control.Background = Brushes.Transparent;
-        control.MouseEnter += (_, _) => control.Background = panel;
-        control.MouseLeave += (_, _) => control.Background = Brushes.Transparent;
+        ApplyToolbarHover(control);
         WindowFrame.SetIcon(control, icon, label);
         return control;
     }
 
-    private FrameworkElement LocationButton()
+    private void ApplyToolbarHover(Button control)
     {
-        Button? location = null;
-        location = Button("", () =>
+        // The window caption also receives native mouse input. Give each control its own client hit target.
+        WindowChrome.SetIsHitTestVisibleInChrome(control, true);
+        ToolTipService.SetShowOnDisabled(control, true);
+        control.Template = RoundedTemplate(7, dimOnHover: false);
+        var hover = Mix(background, foreground, .14);
+        control.Background = Brushes.Transparent;
+        control.MouseEnter += (_, _) => { if (control.IsEnabled) control.Background = hover; };
+        control.MouseLeave += (_, _) => control.Background = Brushes.Transparent;
+    }
+
+    private Button HeaderMenuButton(string caption, string name, Action<ContextMenu> populate)
+    {
+        var rotation = new RotateTransform();
+        void TurnArrow(double angle)
         {
-            var outline = SubtleOutline;
-            var menu = new ContextMenu { BorderBrush = outline, FontSize = location!.FontSize };
+            double start = rotation.Angle;
+            rotation.BeginAnimation(RotateTransform.AngleProperty, null);
+            rotation.Angle = angle;
+            if (CanMove) UiMotion.Animate(rotation, RotateTransform.AngleProperty, start, angle, UiMotion.SurfaceDuration);
+        }
+
+        Button? button = null;
+        button = Button("", () =>
+        {
+            var menu = new ContextMenu { BorderBrush = SubtleOutline, FontSize = button!.FontSize };
+            populate(menu);
+            foreach (var item in menu.Items.OfType<MenuItem>())
+            {
+                item.Margin = HeaderMenuItemMargin;
+                item.FontSize = menu.FontSize;
+            }
+            menu.Opened += (_, _) => TurnArrow(180);
+            menu.Closed += (_, _) => TurnArrow(0);
+            ShowMenu(button, menu);
+        });
+        WindowFrame.AddChevron(button, caption, rotation);
+        button.Background = Brushes.Transparent;
+        AutomationProperties.SetName(button, name);
+        return button;
+    }
+
+    private Button LocationButton()
+    {
+        var location = HeaderMenuButton(CurrentName(), "Localização atual", menu =>
+        {
             MenuAction(menu, "Este PC", () => _ = Navigate(null));
             var ancestors = new Stack<string>();
             for (string? item = current; item is not null; item = AtNavigatorRoot(item) ? null : ParentOf(item)) ancestors.Push(item);
@@ -116,20 +158,10 @@ public sealed partial class Explorer
                 AddMenuSeparator(menu);
                 MenuAction(menu, "Copiar caminho atual", () => Clipboard.SetText(path));
             }
-            foreach (var item in menu.Items.OfType<MenuItem>())
-            {
-                item.Margin = HeaderMenuItemMargin;
-                item.FontSize = menu.FontSize;
-            }
-            ShowMenu(location, menu);
         });
-        WindowFrame.AddChevron(location, CurrentName());
         location.MaxWidth = 240;
         location.HorizontalAlignment = HorizontalAlignment.Left;
-        location.Background = Brushes.Transparent;
         location.Foreground = muted;
-        location.ToolTip = current ?? "Escolher localização";
-        AutomationProperties.SetName(location, "Localização atual");
         return location;
     }
 
@@ -137,25 +169,19 @@ public sealed partial class Explorer
     {
         string label = ViewMode switch { "Colunas" => "Gráfico", "Árvore" => "Apenas árvore", "Mapa" => "Mapa", _ => "Teia" };
         string captionText = ViewMode == "Árvore" ? label : $"Visualização em {label.ToLowerInvariant()}";
-        var (host, menu, choices) = NavigatorDropdown(captionText, $"Visualização atual: {label}");
-        ((Border)menu.Child).BorderBrush = SubtleOutline;
-        viewSelector = (Button)host.Children[0];
-        viewSelector.Background = Brushes.Transparent;
-        WindowFrame.AddChevron(viewSelector, captionText);
-        var itemPadding = (Thickness)FindResource("WpMenuItemPadding");
-        foreach (var (caption, mode) in new[] { ("Teia", "Teia"), ("Gráfico", "Colunas"), ("Apenas árvore", "Árvore") })
+        viewSelector = HeaderMenuButton(captionText, $"Visualização atual: {label}", menu =>
         {
-            var option = AddButton(choices, caption, () =>
+            foreach (var (caption, mode) in new[] { ("Teia", "Teia"), ("Gráfico", "Colunas"), ("Apenas árvore", "Árvore") })
             {
-                menu.IsOpen = false;
-                focusViewSelector = true;
-                SetMode(mode);
-            }, ViewMode == mode);
-            option.HorizontalContentAlignment = HorizontalAlignment.Left;
-            option.Margin = HeaderMenuItemMargin;
-            option.Padding = itemPadding;
-        }
-        return host;
+                MenuAction(menu, caption, () =>
+                {
+                    menu.IsOpen = false;
+                    focusViewSelector = true;
+                    SetMode(mode);
+                }, enabled: ViewMode != mode);
+            }
+        });
+        return viewSelector;
     }
 
     private Border TreeDrawer()
@@ -244,7 +270,11 @@ public sealed partial class Explorer
         if (drawerHeaderOffset is not null) drawerHeaderOffset.X = movement;
         if (drawerChartOffset is not null) drawerChartOffset.X = movement;
         if (drawerChartScale is not null && chartCanvas is { ActualWidth: > 0 } canvas)
+        {
             drawerChartScale.ScaleX = Math.Max(1, canvas.ActualWidth - movement) / canvas.ActualWidth;
+            if (webRoot is { } root)
+                root.Scale.ScaleX = root.Scale.ScaleY / drawerChartScale.ScaleX;
+        }
     }
 
     private void FinishDrawerSlide()
@@ -261,8 +291,8 @@ public sealed partial class Explorer
     private void ResizeChart(Canvas canvas)
     {
         if (!ReferenceEquals(canvas, chartCanvas)) return;
-        Draw(canvas);
         if (drawerMoving) PositionDrawer();
+        Draw(canvas);
     }
 
     private sealed class FolderBranch(string path, int depth, TreeLayoutMotion layoutMotion) : TreeViewItem
@@ -365,6 +395,8 @@ public sealed partial class Explorer
             folderTree = new TreeView { Style = (Style)Resources["FolderTree"] };
             folderTreeMotion = new TreeLayoutMotion(folderTree);
             AutomationProperties.SetName(folderTree, "Árvore de pastas");
+            folderTree.AddHandler(TreeViewItem.ExpandedEvent, new RoutedEventHandler((_, _) => UpdateTreeDepthToggle()));
+            folderTree.AddHandler(TreeViewItem.CollapsedEvent, new RoutedEventHandler((_, _) => UpdateTreeDepthToggle()));
             VirtualizingPanel.SetIsVirtualizing(folderTree, true);
             VirtualizingPanel.SetVirtualizationMode(folderTree, VirtualizationMode.Recycling);
             ScrollViewer.SetCanContentScroll(folderTree, true);
@@ -402,6 +434,7 @@ public sealed partial class Explorer
             treeFormat = format;
             ReformatTree(folderTree.Items);
         }
+        UpdateTreeDepthToggle();
     }
 
     private void ReformatTree(ItemCollection items)
@@ -529,9 +562,30 @@ public sealed partial class Explorer
             item.Items.Add(branch);
         }
         foreach (Entry entry in OrderEntries(listing.Files)) item.Items.Add(TreeFile(entry));
-        if (listing.Skipped > 0) item.Items.Add("Leitura parcial");
-        if (item.Items.Count == 0) item.Items.Add("Pasta vazia");
+        item.ToolTip = listing.Skipped > 0 ? "Leitura parcial" : null;
+        AutomationProperties.SetHelpText(item, listing.Skipped > 0 ? "Leitura parcial" : "");
+        if (item.Items.Count == 0 && listing.Skipped == 0) item.Items.Add("Pasta vazia");
         if (firstListing) item.RevealChildren();
+    }
+
+    private bool CanCollapseSubfolders() => treeDepth > 0 || folderTree?.Items.OfType<FolderBranch>().Any(root =>
+        root.IsExpanded && (root.Depth > 0 || root.Items.OfType<FolderBranch>().Any(child => child.IsExpanded))) == true;
+
+    private void UpdateTreeDepthToggle()
+    {
+        if (treeDepthToggle is null) return;
+        bool collapse = CanCollapseSubfolders();
+        string label = collapse ? "Recolher subpastas" : "Expandir subpastas";
+        if (AutomationProperties.GetName(treeDepthToggle) != label)
+            WindowFrame.SetIcon(treeDepthToggle, collapse ? FrameIcon.Collapse : FrameIcon.Expand, label);
+    }
+
+    private void SetFolderTreeDepth(int depth)
+    {
+        StopGuideScroll();
+        treeDepth = depth;
+        if (folderTree is not null) ApplyFolderTreeDepth(folderTree.Items);
+        UpdateTreeDepthToggle();
     }
 
     private void ApplyFolderTreeDepth(ItemCollection items)

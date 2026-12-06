@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -20,7 +21,7 @@ public sealed partial class Explorer
     {
         var guide = new ListBox
         {
-            Width = 17, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left,
+            Width = 21, MaxHeight = 360, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(6, 5, 0, 9), Background = Brushes.Transparent,
             BorderThickness = new Thickness(0), Padding = new Thickness(0), ItemContainerStyle = GuideMarkerStyle()
         };
@@ -30,6 +31,9 @@ public sealed partial class Explorer
         ScrollViewer.SetCanContentScroll(guide, true);
         VirtualizingPanel.SetIsVirtualizing(guide, true);
         VirtualizingPanel.SetVirtualizationMode(guide, VirtualizationMode.Recycling);
+        VirtualizingPanel.SetScrollUnit(guide, ScrollUnit.Pixel);
+        AddGuideHint(guide);
+        AddGuideEdgeFade(guide);
         guide.SelectionChanged += (_, _) =>
         {
             if (guide.SelectedItem is Entry entry) RevealGuideFolder(entry);
@@ -51,7 +55,6 @@ public sealed partial class Explorer
     private Style GuideMarkerStyle()
     {
         var style = new Style(typeof(ListBoxItem));
-        style.Setters.Add(new Setter(ToolTipProperty, new Binding(nameof(Entry.Name))));
         style.Setters.Add(new Setter(AutomationProperties.NameProperty, new Binding(nameof(Entry.Name))));
         var target = new FrameworkElementFactory(typeof(Grid));
         target.SetValue(Grid.BackgroundProperty, Brushes.Transparent);
@@ -83,6 +86,110 @@ public sealed partial class Explorer
         }
         style.Setters.Add(new Setter(TemplateProperty, template));
         return style;
+    }
+
+    private void AddGuideHint(ListBox guide)
+    {
+        var caption = Label("", 13, foreground);
+        caption.Margin = new Thickness(0);
+        var card = new Border
+        {
+            Child = caption, Background = panel, BorderBrush = SubtleOutline, BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 5, 8, 5), MaxWidth = 280,
+            IsHitTestVisible = false
+        };
+        AutomationProperties.SetName(card, "Nome da pasta na guia");
+        var popup = new Popup
+        {
+            Child = card, AllowsTransparency = true, Placement = PlacementMode.Custom,
+            CustomPopupPlacementCallback = (size, target, _) =>
+            [
+                new(new Point(target.Width + 5, (target.Height - size.Height) / 2), PopupPrimaryAxis.Vertical),
+                new(new Point(-size.Width - 5, (target.Height - size.Height) / 2), PopupPrimaryAxis.Vertical)
+            ],
+            IsHitTestVisible = false, Focusable = false
+        };
+        var duration = TimeSpan.FromMilliseconds(135);
+        ListBoxItem? active = null;
+
+        void CloseHint()
+        {
+            popup.IsOpen = false;
+            popup.PlacementTarget = null;
+        }
+
+        void HideHint()
+        {
+            if (active is null) return;
+            active = null;
+            if (CanMove && popup.IsOpen)
+                UiMotion.Fade(card, card.Opacity, 0, duration, () => { if (active is null) CloseHint(); });
+            else CloseHint();
+        }
+
+        void ShowHint(ListBoxItem marker)
+        {
+            if (ReferenceEquals(active, marker) || !guide.IsVisible || !guide.IsEnabled ||
+                marker.Content is not Entry entry) return;
+            double start = popup.IsOpen ? card.Opacity : 0;
+            active = marker;
+            caption.Text = entry.Name;
+            popup.PlacementTarget = marker;
+            card.BeginAnimation(OpacityProperty, null);
+            popup.IsOpen = true;
+            if (CanMove) UiMotion.Fade(card, start, 1, duration);
+        }
+
+        guide.ItemContainerStyle.Setters.Add(new EventSetter(MouseEnterEvent,
+            new MouseEventHandler((sender, _) => ShowHint((ListBoxItem)sender))));
+        guide.ItemContainerStyle.Setters.Add(new EventSetter(MouseLeaveEvent,
+            new MouseEventHandler((sender, _) => { if (ReferenceEquals(active, sender)) HideHint(); })));
+        guide.MouseLeave += (_, _) => HideHint();
+        guide.MouseMove += (_, e) =>
+        {
+            if (e.OriginalSource is DependencyObject hit && ItemsControl.ContainerFromElement(guide, hit) is ListBoxItem marker)
+                ShowHint(marker);
+        };
+        guide.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
+        {
+            if (e.VerticalChange != 0) HideHint();
+        }));
+        guide.IsEnabledChanged += (_, _) => { if (!guide.IsEnabled) HideHint(); };
+        guide.IsVisibleChanged += (_, _) =>
+        {
+            if (guide.IsVisible) return;
+            active = null;
+            CloseHint();
+        };
+    }
+
+    private static void AddGuideEdgeFade(ListBox guide)
+    {
+        guide.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
+        {
+            if (e.OriginalSource is not ScrollViewer scroll) return;
+            bool fadeTop = scroll.VerticalOffset > .5;
+            bool fadeBottom = scroll.VerticalOffset < scroll.ScrollableHeight - .5;
+            double edge = Math.Min(.25, 26 / Math.Max(1, scroll.ViewportHeight));
+            if (guide.OpacityMask is LinearGradientBrush mask && mask.GradientStops[1].Offset == edge &&
+                (mask.GradientStops[0].Color.A == 0) == fadeTop && (mask.GradientStops[3].Color.A == 0) == fadeBottom) return;
+            if (!fadeTop && !fadeBottom)
+            {
+                guide.OpacityMask = null;
+                return;
+            }
+            var brush = new LinearGradientBrush
+            {
+                StartPoint = new Point(.5, 0), EndPoint = new Point(.5, 1),
+                GradientStops = new GradientStopCollection
+                {
+                    new(fadeTop ? Colors.Transparent : Colors.Black, 0), new(Colors.Black, edge),
+                    new(Colors.Black, 1 - edge), new(fadeBottom ? Colors.Transparent : Colors.Black, 1)
+                }
+            };
+            brush.Freeze();
+            guide.OpacityMask = brush;
+        }));
     }
 
     private static BeginStoryboard GuideMarkerScale(double target)

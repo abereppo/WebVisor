@@ -26,8 +26,9 @@ public sealed partial class Explorer
         var content = new StackPanel { Margin = new Thickness(4) };
         var card = new Border
         {
-            Child = new ScrollViewer { Content = content, MaxHeight = 380, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
-            MinWidth = 165, Background = panel, BorderBrush = muted, BorderThickness = new Thickness(1),
+            Child = new ScrollViewer { Content = content, MaxHeight = 380, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Hidden },
+            MinWidth = 165, Background = panel, BorderBrush = SubtleOutline, BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(9)
         };
         popup.Child = card;
@@ -49,6 +50,22 @@ public sealed partial class Explorer
         return (host, popup, content);
     }
 
+    private void AddNavigatorOption(Panel items, string caption, Action action, bool selected)
+    {
+        var option = AddButton(items, caption, action);
+        var idle = selected ? surface : Brushes.Transparent;
+        var hover = Mix(panel, foreground, .10);
+        option.Margin = HeaderMenuItemMargin;
+        option.Padding = (Thickness)FindResource("WpMenuItemPadding");
+        option.Template = RoundedTemplate(6, dimOnHover: false);
+        option.Background = idle;
+        option.Foreground = selected ? muted : foreground;
+        option.HorizontalContentAlignment = HorizontalAlignment.Left;
+        option.MouseEnter += (_, _) => option.Background = hover;
+        option.MouseLeave += (_, _) => option.Background = idle;
+        if (selected) AutomationProperties.SetItemStatus(option, "Atual");
+    }
+
     private FrameworkElement FolderToolbar()
     {
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(4, 4, 4, 3) };
@@ -59,29 +76,33 @@ public sealed partial class Explorer
         foreach (var disk in volumes)
         {
             bool authorized = Storage.Allowed(disk.Path, preferences.Drives);
-            var option = AddButton(choices, authorized ? disk.Name : $"{disk.Name} · Autorizar", () =>
+            AddNavigatorOption(choices, authorized ? disk.Name : $"{disk.Name} · Autorizar", () =>
             {
                 diskPopup.IsOpen = false;
                 if (!authorized && !Confirm($"Permitir a leitura de {disk.Path}?")) return;
                 if (!authorized) ApproveSource(disk.Path, invalidate: false);
                 OpenNavigatorRoot(disk.Path);
             }, CurrentDisk(volumes)?.Path == disk.Path);
-            option.HorizontalContentAlignment = HorizontalAlignment.Left;
         }
         bar.Children.Add(disks);
 
         var (folder, pathPopup, inputPanel) = NavigatorDropdown("", "Adicionar pasta por endereço");
         WindowFrame.SetIcon((Button)folder.Children[0], FrameIcon.FolderAdd, "Adicionar pasta por endereço");
-        inputPanel.Width = 320;
-        inputPanel.Children.Add(Label("Endereço da pasta", 13, foreground, true));
-        var input = new TextBox { Padding = new Thickness(7), Margin = new Thickness(3), Background = surface,
-            Foreground = foreground, BorderBrush = muted, MaxLength = 32767 };
+        inputPanel.Width = 304;
+        inputPanel.Margin = new Thickness(8);
+        var label = Label("Endereço da pasta", 13, foreground, true);
+        label.Margin = new Thickness(0, 0, 0, 5);
+        inputPanel.Children.Add(label);
+        var input = new TextBox { Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0), Background = surface,
+            Foreground = foreground, BorderBrush = SubtleOutline, MaxLength = 32767 };
         AutomationProperties.SetName(input, "Endereço da pasta");
         inputPanel.Children.Add(input);
         var state = Label("", 13, muted);
+        state.Margin = new Thickness(0, 5, 0, 0);
         state.Visibility = Visibility.Collapsed;
         inputPanel.Children.Add(state);
         var open = Button("Abrir como raiz", () => { }, true);
+        open.Margin = new Thickness(0, 8, 0, 0);
         open.Click += async (_, _) => await OpenTypedFolder(pathPopup, input, open, state);
         inputPanel.Children.Add(open);
         input.KeyDown += (_, e) =>
@@ -100,24 +121,18 @@ public sealed partial class Explorer
             ("Data de modificação", "Última alteração", false)
         })
         {
-            var option = AddButton(sorts, caption, () =>
+            AddNavigatorOption(sorts, caption, () =>
             {
                 sortPopup.IsOpen = false;
                 sortBy = key;
                 reverseSort = ascending;
                 Render();
             }, sortBy == key || (key == "Tamanho" && sortBy == "Métrica" && preferences.Metric == Metric.Logical));
-            option.HorizontalContentAlignment = HorizontalAlignment.Left;
         }
         bar.Children.Add(sorting);
-        var collapse = AddButton(bar, "", () =>
-        {
-            StopGuideScroll();
-            treeDepth = 0;
-            if (folderTree is not null) ApplyFolderTreeDepth(folderTree.Items);
-        });
-        WindowFrame.SetIcon(collapse, FrameIcon.Collapse, "Recolher subpastas");
-        foreach (var button in bar.Children.OfType<StackPanel>().Select(option => (Button)option.Children[0]).Append(collapse))
+        treeDepthToggle = AddButton(bar, "", () => SetFolderTreeDepth(CanCollapseSubfolders() ? 0 : 1));
+        UpdateTreeDepthToggle();
+        foreach (var button in bar.Children.OfType<StackPanel>().Select(option => (Button)option.Children[0]).Append(treeDepthToggle))
         {
             button.Padding = new Thickness(6, 5, 6, 5);
             button.Margin = new Thickness(1);
@@ -134,15 +149,11 @@ public sealed partial class Explorer
         WindowFrame.SetIcon(setup, FrameIcon.Settings, "Configurações");
         DockPanel.SetDock(setup, Dock.Right);
         footer.Children.Add(setup);
-        var authorized = NavigatorDisks().Where(disk => Storage.Allowed(disk.Path, preferences.Drives)).ToArray();
+        var authorized = AuthorizedDisks();
         Volume? active = CurrentDisk(authorized);
         foreach (var (icon, name, direction) in new[] { (FrameIcon.Left, "Disco anterior", -1), (FrameIcon.Right, "Próximo disco", 1) })
         {
-            var arrow = Button("", () =>
-            {
-                int index = active is null ? (direction > 0 ? -1 : 0) : Array.IndexOf(authorized, active);
-                OpenNavigatorRoot(authorized[(index + direction + authorized.Length) % authorized.Length].Path);
-            });
+            var arrow = Button("", () => SwitchDisk(direction));
             arrow.Background = Brushes.Transparent;
             arrow.IsEnabled = authorized.Length > 1 || (authorized.Length == 1 && active is null);
             WindowFrame.SetIcon(arrow, icon, name);
@@ -159,6 +170,20 @@ public sealed partial class Explorer
         AutomationProperties.SetName(nameLabel, $"Disco atual: {title}");
         footer.Children.Add(nameLabel);
         return footer;
+    }
+
+    private Volume[] AuthorizedDisks() =>
+        NavigatorDisks().Where(disk => Storage.Allowed(disk.Path, preferences.Drives)).ToArray();
+
+    private void SwitchDisk(int direction)
+    {
+        var disks = AuthorizedDisks();
+        if (disks.Length == 0) return;
+        var active = CurrentDisk(disks);
+        if (active is null)
+            OpenNavigatorRoot(direction > 0 ? disks[0].Path : disks[^1].Path);
+        else if (disks.Length > 1)
+            OpenNavigatorRoot(disks[(Array.IndexOf(disks, active) + direction + disks.Length) % disks.Length].Path);
     }
 
     private Volume[] NavigatorDisks() => knownDrives.Concat(portableDevices)

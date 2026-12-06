@@ -117,6 +117,10 @@ internal static partial class Program
             Require(Elements<TextBlock>(window).Any(label => label.Text == "Tamanho: 123 B"), "Arquivo selecionado mostra tamanho e origem");
             ClickNamed(window, "Recolher subpastas");
             Require(!folder.IsExpanded && ((TreeViewItem)sidebar.Items[0]).IsExpanded, "Somente a raiz permanece expandida");
+            ClickNamed(window, "Expandir subpastas");
+            Require(folder.IsExpanded, "O botão abre as subpastas do primeiro nível");
+            ClickNamed(window, "Recolher subpastas");
+            Require(!folder.IsExpanded, "O mesmo botão recolhe as subpastas que abriu");
             window.AuthorizeAndOpen(last);
             WaitFor(() => Elements<TextBlock>(window).Any(label => label.Text == "Z-final") &&
                 Elements<ListBox>(window).Any(list => AutomationProperties.GetName(list) == "Guia de subpastas da Teia" && list.Items.Count == 0));
@@ -133,7 +137,12 @@ internal static partial class Program
     {
         ClickNamed(window, name);
         var popup = Find<Popup>(window, candidate => candidate.IsOpen);
-        Require(popup.Placement == PlacementMode.Bottom, "Controle abre abaixo do botão");
+        var fill = (SolidColorBrush)window.Resources["WpPanel"];
+        var border = (SolidColorBrush)window.Resources["WpBorder"];
+        Require(popup.Placement == PlacementMode.Bottom && popup.Child is Border { CornerRadius.TopLeft: 9 } card &&
+            Equals(card.Background, fill) && card.BorderBrush is SolidColorBrush outline &&
+            outline.Color != border.Color && outline.Color != fill.Color,
+            "O pop-in abre abaixo do botão, com fundo temático, cantos arredondados e contorno discreto");
         return popup.Child;
     }
 

@@ -10,7 +10,7 @@ using ShapePath = System.Windows.Shapes.Path;
 
 namespace WherePath;
 
-internal enum FrameIcon { Sidebar, Folder, FolderAdd, Sort, Collapse, Settings, Left, Right, Down, Search, Refresh, More, Close, Minimize, Maximize, Restore }
+internal enum FrameIcon { Sidebar, Folder, FolderAdd, Sort, Collapse, Expand, Settings, Left, Right, Down, Search, Refresh, More, Close, Minimize, Maximize, Restore }
 
 internal static class WindowFrame
 {
@@ -21,6 +21,7 @@ internal static class WindowFrame
         [FrameIcon.FolderAdd] = "M3,4 H8 L10,6.5 H16 Q17.5,6.5 17.5,8 V15 Q17.5,16.5 16,16.5 H4 Q2.5,16.5 2.5,15 V5.5 Q2.5,4 3,4 Z M10.5,8.8 V14.3 M7.75,11.55 H13.25",
         [FrameIcon.Sort] = "M6,17 V3.5 M2.8,7 L6,3.5 9.2,7 M11,6 H17 M11,10 H15.5 M11,14 H14",
         [FrameIcon.Collapse] = "M6,3 L10,7 14,3 M6,17 L10,13 14,17",
+        [FrameIcon.Expand] = "M6,7 L10,3 14,7 M6,13 L10,17 14,13",
         [FrameIcon.Settings] = "M8,3 H12 L13,5 15,5 17,8 16,10 17,12 15,15 13,15 12,17 H8 L7,15 H5 L3,12 4,10 3,8 5,5 H7 Z M10,7 A3,3 0 1 1 9.99,7 Z",
         [FrameIcon.Left] = "M12,5 L7,10 12,15",
         [FrameIcon.Right] = "M8,5 L13,10 8,15",
@@ -48,10 +49,12 @@ internal static class WindowFrame
         AutomationProperties.SetName(button, name);
     }
 
-    public static void AddChevron(Button button, string text)
+    public static void AddChevron(Button button, string text, RotateTransform rotation)
     {
         var row = new DockPanel();
         var arrow = IconVisual(button, FrameIcon.Down);
+        arrow.RenderTransformOrigin = new Point(.5, .5);
+        arrow.RenderTransform = rotation;
         DockPanel.SetDock(arrow, Dock.Right);
         row.Children.Add(arrow);
         row.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center,

@@ -10,7 +10,11 @@ public sealed partial class Explorer
     private FrameworkElement ViewActions()
     {
         var bar = new StackPanel { Orientation = Orientation.Horizontal };
-        if (ViewMode == "Teia") ToolIcon(bar, FrameIcon.Refresh, "Repor posições da Teia", ResetWebPositions);
+        if (ViewMode == "Teia")
+        {
+            var reset = ToolIcon(bar, FrameIcon.Refresh, "Repor posições da Teia", ReturnToStartupWeb);
+            reset.ToolTip = "Voltar ao disco inicial e repor a Teia";
+        }
         Button? options = null;
         options = ToolIcon(bar, FrameIcon.More, "Opções da visualização", () => ShowMenu(options!, ExplorerMenu()));
         return bar;
@@ -95,6 +99,17 @@ public sealed partial class Explorer
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
             Visibility = webSizeVisible ? Visibility.Visible : Visibility.Collapsed
         };
+    }
+
+    private void ReturnToStartupWeb()
+    {
+        if (startupPath is string path && Storage.Allowed(path, preferences.Drives) &&
+            (!SameLocation(current, path) || !SameLocation(navigatorRoot, path)))
+        {
+            OpenNavigatorRoot(path);
+            return;
+        }
+        ResetWebPositions();
     }
 
     private void ResetWebPositions()

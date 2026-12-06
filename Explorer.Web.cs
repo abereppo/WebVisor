@@ -143,8 +143,7 @@ public sealed partial class Explorer
         }
         webRoot!.Anchor = center;
         WebColorsChanged();
-        webCaption!.Text = marks.Length > WebLimit ? $"Mostrando {WebLimit} itens. Veja todos na lista." :
-            marks.Length != 0 ? "" : loading ? "Listando pastas…" : readError ??
+        webCaption!.Text = marks.Length != 0 ? "" : loading ? "Listando pastas…" : readError ??
             (current is null ? "Selecione unidades em Configurações › Permissões." : "Nenhuma subpasta.");
         Canvas.SetTop(webCaption, Math.Max(6, layer.Height - 26));
         TickWeb();
@@ -267,7 +266,7 @@ public sealed partial class Explorer
         if (CanMove && webLayer is { Width: > 0, Height: > 0 } layer)
         {
             Point position = node.Position;
-            double diameter = node.Diameter * node.Scale.ScaleX;
+            double diameter = node.Diameter * node.Scale.ScaleY;
             if (webZoom is ScaleTransform zoom)
             {
                 double ratio = zoom.ScaleX / (webSize / 100);
@@ -402,7 +401,8 @@ public sealed partial class Explorer
         double rootEmphasis = webHover == root && webFlight is null ? 1 : 0;
         if (animate) moving |= root.Emphasis.Step(rootEmphasis, delta);
         else root.Emphasis.Reset(rootEmphasis);
-        PlaceWebNode(root, rootScale * (1 + .09 * Math.Max(0, root.Emphasis.Value)));
+        // The drawer scales the viewport to move the anchors. Keep the central circle round in that viewport.
+        PlaceWebNode(root, rootScale * (1 + .09 * Math.Max(0, root.Emphasis.Value)), drawerChartScale?.ScaleX ?? 1);
 
         foreach (WebNode node in webNodes.Values)
         {
@@ -459,11 +459,12 @@ public sealed partial class Explorer
     private static Vector Settle(Vector current, Vector target, double amount) =>
         (current - target).LengthSquared < .04 ? target : current + (target - current) * amount;
 
-    private static void PlaceWebNode(WebNode node, double scale)
+    private static void PlaceWebNode(WebNode node, double scale, double viewportScaleX = 1)
     {
         node.Translation.X = node.Position.X - node.View.Width / 2;
         node.Translation.Y = node.Position.Y - node.Diameter / 2;
-        node.Scale.ScaleX = node.Scale.ScaleY = scale;
+        node.Scale.ScaleY = scale;
+        node.Scale.ScaleX = scale / viewportScaleX;
     }
 
     private void UpdateWebTimer() => TickWeb();
