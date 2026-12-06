@@ -88,7 +88,7 @@ internal static partial class Program
                 () => [new(root, 256L << 30, 18L << 30), new("Z:\\", 1000L << 30, 448L << 30)]);
             window.Show();
             Pump();
-            Require(Find<TextBlock>(window, x => x.Text == "Escolha os discos que o WherePath pode ler") != null,
+            Require(Find<TextBlock>(window, x => x.Text == "Escolha os discos que o WebVisor pode ler") != null,
                 "Primeira abertura pede escolha");
             var first = Find<CheckBox>(window, x => x.Content is string s && s.StartsWith($"Disco {root.TrimEnd('\\')}"));
             Require(first.IsChecked == false, "Nenhuma unidade é pré-selecionada");
@@ -266,7 +266,7 @@ internal static partial class Program
             var backdropTree = Elements<TreeView>(window).Single();
             long readsBeforeSettings = storage.DirectoriesRead;
             ClickNamed(window, "Configurações");
-            var popin = Find<DockPanel>(window, pane => AutomationProperties.GetName(pane) == "Configurações do WherePath");
+            var popin = Find<DockPanel>(window, pane => AutomationProperties.GetName(pane) == "Configurações do WebVisor");
             Require(popin.IsVisible && backdropTree.IsVisible && !backdropTree.IsEnabled &&
                 storage.DirectoriesRead == readsBeforeSettings, "Configurações abre sobre a mesma árvore sem ler o disco novamente");
             Require(Find<Button>(window, button => AutomationProperties.GetName(button) == "Maximizar janela").Content is Viewbox &&
@@ -279,7 +279,7 @@ internal static partial class Program
             Require(!popin.IsVisible && backdropTree.IsEnabled && ReferenceEquals(backdropTree, Elements<TreeView>(window).Single()),
                 "Fechar retorna ao explorador e reaproveita a árvore");
             ClickNamed(window, "Configurações");
-            var currentPopin = Find<DockPanel>(window, pane => AutomationProperties.GetName(pane) == "Configurações do WherePath");
+            var currentPopin = Find<DockPanel>(window, pane => AutomationProperties.GetName(pane) == "Configurações do WebVisor");
             if (currentPopin.Parent is Border card)
             {
                 WaitFor(() => card.Opacity > .99);

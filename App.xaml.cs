@@ -7,7 +7,7 @@ namespace WherePath;
 public partial class App : Application
 {
     public static FontFamily InterfaceFont { get; } =
-        new(new Uri("pack://application:,,,/"), "/WherePath;component/Fonts/#Cascadia Code");
+        new(new Uri("pack://application:,,,/"), "/WebVisor;component/Fonts/#Cascadia Code");
 
     protected override async void OnStartup(StartupEventArgs e)
     {

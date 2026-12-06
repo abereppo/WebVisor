@@ -6,5 +6,5 @@
    <Nullable>enable</Nullable>
    <ImplicitUsings>enable</ImplicitUsings>
  </PropertyGroup>
- <ItemGroup><ProjectReference Include="../WherePath.csproj" /></ItemGroup>
+ <ItemGroup><ProjectReference Include="../WebVisor.csproj" /></ItemGroup>
 </Project>

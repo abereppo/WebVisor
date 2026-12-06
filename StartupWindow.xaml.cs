@@ -54,7 +54,7 @@ internal sealed partial class StartupWindow : Window
         if (active is not null || completion.Task.IsCompleted) return;
         using var attempt = new CancellationTokenSource();
         active = attempt;
-        Heading.Text = "Preparando o WherePath";
+        Heading.Text = "Preparando o WebVisor";
         Description.Text = $"Lendo as pastas do disco do Windows ({path}).";
         Activity.IsIndeterminate = true;
         Activity.Visibility = Visibility.Visible;
@@ -94,7 +94,7 @@ internal sealed partial class StartupWindow : Window
                     else if (failed)
                     {
                         Heading.Text = "Não foi possível ler o disco do Windows";
-                        Description.Text = "Você pode tentar ler o disco novamente ou sair do WherePath.";
+                        Description.Text = "Você pode tentar ler o disco novamente ou sair do WebVisor.";
                         Activity.IsIndeterminate = false;
                         Activity.Visibility = Visibility.Collapsed;
                         Counts.Visibility = Visibility.Collapsed;

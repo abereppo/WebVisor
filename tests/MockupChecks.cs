@@ -49,7 +49,7 @@ internal static partial class Program
             Require(!guide.IsVisible, "A guia recolhe com a árvore");
             ClickNamed(window, "Mostrar árvore");
             Require(guide.IsVisible, "A guia reaparece dentro do painel");
-            var title = Elements<TextBlock>(window).Single(label => label.Text == "WherePath");
+            var title = Elements<TextBlock>(window).Single(label => label.Text == "WebVisor");
             var drawer = Find<Border>(window, border => AutomationProperties.GetName(border) == "Painel da árvore");
             var panelStart = frame.TranslatePoint(new Point(), drawer);
             Require(Math.Abs(panelStart.X - drawer.ActualWidth) < 1 && Math.Abs(panelStart.Y) < 1 &&
@@ -83,7 +83,7 @@ internal static partial class Program
             CheckDarkInk(window, Color.FromRgb(214, 214, 214), Color.FromRgb(175, 175, 175));
             Capture(window, args, "wherepath-composicao-escuro");
             ClickNamed(window, "Configurações");
-            Click(window, "WherePath");
+            Click(window, "WebVisor");
             ClickNamed(window, "Fechar configurações");
 
             window.Resources[SystemParameters.MenuPopupAnimationKey] = PopupAnimation.Fade;

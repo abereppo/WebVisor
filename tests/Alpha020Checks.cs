@@ -159,7 +159,7 @@ internal static partial class Program
             owner.Dispatcher.BeginInvoke(new Action(() =>
             {
                 var picker = Application.Current.Windows.OfType<ColorPicker>().Single();
-                var settings = Find<DockPanel>(owner, pane => AutomationProperties.GetName(pane) == "Configurações do WherePath");
+                var settings = Find<DockPanel>(owner, pane => AutomationProperties.GetName(pane) == "Configurações do WebVisor");
                 Require(settings.Parent is Border { BorderBrush: SolidColorBrush settingsBorder } &&
                     picker.Content is Border { BorderBrush: SolidColorBrush pickerBorder, CornerRadius.TopLeft: 14 } &&
                     pickerBorder.Color == settingsBorder.Color, "O seletor usa o mesmo contorno do pop-in de Configurações");

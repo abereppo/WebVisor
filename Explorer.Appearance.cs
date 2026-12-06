@@ -9,7 +9,7 @@ namespace WherePath;
 
 public sealed partial class Explorer
 {
-    private static readonly Uri ThemeUri = new("/WherePath;component/ExplorerTheme.xaml", UriKind.Relative);
+    private static readonly Uri ThemeUri = new("/WebVisor;component/ExplorerTheme.xaml", UriKind.Relative);
     private static readonly string[] SettingsSections = ["Aparência", "Acessibilidade", "Permissões"];
     private Grid? workspace;
     private Grid? explorerLayout;
@@ -168,7 +168,7 @@ public sealed partial class Explorer
         var popin = new DockPanel { Background = panel };
         KeyboardNavigation.SetTabNavigation(popin, KeyboardNavigationMode.Cycle);
         KeyboardNavigation.SetControlTabNavigation(popin, KeyboardNavigationMode.Cycle);
-        AutomationProperties.SetName(popin, "Configurações do WherePath");
+        AutomationProperties.SetName(popin, "Configurações do WebVisor");
         AutomationProperties.SetIsDialog(popin, true);
         var header = new DockPanel { Margin = new Thickness(15, 8, 10, 8), MinHeight = 38 };
         var close = Button("", CloseSettings);
