@@ -456,7 +456,7 @@ public sealed partial class Explorer
             throw new IOException("Operação bloqueada em item redirecionado.");
     }
 
-    private bool Confirm(string action) => MessageBox.Show(this, action, "WherePath", MessageBoxButton.YesNo,
+    private bool Confirm(string action) => MessageBox.Show(this, action, "WebVisor", MessageBoxButton.YesNo,
         MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
 
     private void Recycle(Entry? entry)
@@ -502,7 +502,7 @@ public sealed partial class Explorer
         {
             bool enabled = ShellIntegration.Enabled();
             if (!Confirm(enabled ? "Remover a opção do menu de contexto do Windows?" :
-                "Adicionar “Analisar com WherePath” ao menu de contexto desta conta do Windows?")) return;
+                "Adicionar “Analisar com WebVisor” ao menu de contexto desta conta do Windows?")) return;
             ShellIntegration.SetEnabled(!enabled);
         }
         catch (Exception e) when (Storage.IsReadError(e)) { MessageBox.Show(this, e.Message, "Integração com Explorador"); }
@@ -531,7 +531,7 @@ public sealed partial class Explorer
     private async Task SaveReport(bool recursive)
     {
         var dialog = new SaveFileDialog { DefaultExt = ".pdf", Filter = "Documento PDF (*.pdf)|*.pdf",
-            FileName = "WherePath-armazenamento.pdf", OverwritePrompt = true };
+            FileName = "WebVisor-armazenamento.pdf", OverwritePrompt = true };
         if (dialog.ShowDialog(this) != true) return;
         var title = CurrentName();
         IReadOnlyList<ReportRow> rows = CurrentRows();
@@ -595,12 +595,12 @@ public sealed partial class Explorer
         var dialog = new PrintDialog();
         if (dialog.ShowDialog() != true) return;
         var document = new FlowDocument { FontSize = 11, PagePadding = new Thickness(32), ColumnWidth = double.PositiveInfinity };
-        document.Blocks.Add(new Paragraph(new Run("WherePath • " + CurrentName())) { FontSize = 20 });
+        document.Blocks.Add(new Paragraph(new Run("WebVisor • " + CurrentName())) { FontSize = 20 });
         if (loading || snapshot?.Skipped > 0 || snapshot?.Complete == false)
             document.Blocks.Add(new Paragraph(new Run("Resultados parciais")) { FontWeight = FontWeights.Bold });
         foreach (var row in CurrentRows())
             document.Blocks.Add(new Paragraph(new Run($"{row.Name}    {Storage.Format(row.Size)}")) { Margin = new Thickness(0, 0, 0, 5) });
-        dialog.PrintDocument(((IDocumentPaginatorSource)document).DocumentPaginator, "WherePath");
+        dialog.PrintDocument(((IDocumentPaginatorSource)document).DocumentPaginator, "WebVisor");
     }
 }
 
@@ -630,7 +630,7 @@ internal static class ShellIntegration
         {
             if (!enabled) { Registry.CurrentUser.DeleteSubKeyTree(path, false); continue; }
             using var parent = Registry.CurrentUser.CreateSubKey(path);
-            parent.SetValue("", "Analisar com WherePath");
+            parent.SetValue("", "Analisar com WebVisor");
             parent.SetValue("Icon", executable);
             using var command = parent.CreateSubKey("command");
             command.SetValue("", $"\"{executable}\" --scan \"%1\"");

@@ -31,7 +31,7 @@ public sealed partial class Explorer
         content.Children.Add(themes);
         foreach (string theme in new[] { "WherePath", "Escuro", "Claro", "Alto contraste", "Sistema" })
         {
-            var tile = AddButton(themes, theme, () => Change(() => preferences.Theme = theme), preferences.Theme == theme);
+            var tile = AddButton(themes, theme == "WherePath" ? "WebVisor" : theme, () => Change(() => preferences.Theme = theme), preferences.Theme == theme);
             tile.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             tile.MinHeight = 76;
             if (preferences.Theme != theme) tile.Background = surface;
@@ -99,7 +99,7 @@ public sealed partial class Explorer
 
     private void PermissionsPanel(Panel content)
     {
-        SectionTitle(content, preferences.Configured ? "Unidades visíveis" : "Escolha os discos que o WherePath pode ler",
+        SectionTitle(content, preferences.Configured ? "Unidades visíveis" : "Escolha os discos que o WebVisor pode ler",
             "Escolha quais unidades e fontes aparecem no explorador.");
         var selection = new HashSet<string>(preferences.Drives, StringComparer.Ordinal);
         var volumes = knownDrives.Concat(portableDevices)

@@ -16,7 +16,7 @@ public static class Reports
         try
         {
             using var document = new PdfDocument();
-            document.Info.Title = $"WherePath • {title}";
+            document.Info.Title = $"WebVisor • {title}";
             var header = new XFont("Segoe UI", 21, XFontStyleEx.Bold);
             var bold = new XFont("Segoe UI", 9, XFontStyleEx.Bold);
             var normal = new XFont("Segoe UI", 9);
@@ -28,7 +28,7 @@ public static class Reports
                 token.ThrowIfCancellationRequested();
                 var page = document.AddPage();
                 using XGraphics graphic = XGraphics.FromPdfPage(page);
-                graphic.DrawString("WherePath", header, color, 40, 47);
+                graphic.DrawString("WebVisor", header, color, 40, 47);
                 graphic.DrawString(Truncate(graphic, title, normal, 500), normal, color, 40, 67);
                 if (partial) graphic.DrawString("Resultados parciais", normal, color, 40, 83);
                 graphic.DrawLine(XPens.LightGray, 40, 99, 555, 99);

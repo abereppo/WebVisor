@@ -67,7 +67,7 @@ public sealed partial class Explorer : Window
                 preferences.Drives.Add(startup.Path);
         }
         if (drives is not null) knownDrives = drives();
-        Title = "WherePath";
+        Title = "WebVisor";
         Width = 1264;
         Height = 784;
         MinWidth = 840;

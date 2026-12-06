@@ -1,4 +1,4 @@
-# WherePath
+# WebVisor
 
 Gerenciador de armazenamento para Windows que mostra o que ocupa espaço, permite explorar pastas em uma interface interativa e revela a origem dos downloads quando disponível.
 
@@ -6,9 +6,9 @@ Gerenciador de armazenamento para Windows que mostra o que ocupa espaço, permit
 
 O Gráfico anima a subida das barras ao abrir a visualização ou trocar de pasta e fica alinhado com o painel de conteúdo. Os menus contextuais têm divisórias mais discretas e os rótulos ficam mais perto da borda esquerda. A interface usa Cascadia Code e respeita a preferência de movimento reduzido.
 
-A primeira etapa prepara a navegação na abertura. Cada sessão começa com uma tela que conta as pastas visitadas e os itens ignorados enquanto o WherePath lê o disco onde o Windows está instalado. Ao terminar, o explorador abre nesse disco com os totais disponíveis. Se uma pasta estiver inacessível, os dados disponíveis aparecem com um aviso acima da visualização, inclusive com o painel de detalhes oculto. Se a raiz falhar, a tela oferece **Tentar novamente** e **Sair**.
+A primeira etapa prepara a navegação na abertura. Cada sessão começa com uma tela que conta as pastas visitadas e os itens ignorados enquanto o WebVisor lê o disco onde o Windows está instalado. Ao terminar, o explorador abre nesse disco com os totais disponíveis. Se uma pasta estiver inacessível, os dados disponíveis aparecem com um aviso acima da visualização, inclusive com o painel de detalhes oculto. Se a raiz falhar, a tela oferece **Tentar novamente** e **Sair**.
 
-Os totais das pastas ficam em memória durante a sessão. Ao navegar sem filtros pelo disco já lido, o WherePath lista apenas o nível atual e recupera os totais dos descendentes. **Atualizar** descarta os totais guardados. Use **Cancelar** na tela inicial para sair durante a leitura. A seleção de outros discos e fontes permanece nas configurações.
+Os totais das pastas ficam em memória durante a sessão. Ao navegar sem filtros pelo disco já lido, o WebVisor lista apenas o nível atual e recupera os totais dos descendentes. **Atualizar** descarta os totais guardados. Use **Cancelar** na tela inicial para sair durante a leitura. A seleção de outros discos e fontes permanece nas configurações.
 
 A verificação usa uma fonte sintética e cobre o carregamento, os totais na abertura, o clique na Teia, a reutilização de totais com variação de maiúsculas e minúsculas no caminho, a leitura parcial, nova tentativa e cancelamento.
 
@@ -24,7 +24,7 @@ As animações do explorador usam transformações de renderização e opacidade
 
 ## Histórico da alfa 0.2.0
 
-Execute o portátil para Windows x64 e escolha as fontes que o WherePath pode ler. O explorador oferece Teia, Colunas, Árvore e Mapa. A lista lateral mostra arquivos e os detalhes do item selecionado. URLs de origem e referência são lidas localmente de `Zone.Identifier`, quando disponíveis.
+Execute o portátil para Windows x64 e escolha as fontes que o WebVisor pode ler. O explorador oferece Teia, Colunas, Árvore e Mapa. A lista lateral mostra arquivos e os detalhes do item selecionado. URLs de origem e referência são lidas localmente de `Zone.Identifier`, quando disponíveis.
 
 - **Varredura:** o primeiro nível aparece antes dos totais. Os valores chegam em lotes e o cancelamento preserva o que já apareceu. A varredura usa metadados de diretório do Windows e guarda totais na sessão para evitar varrer os mesmos descendentes de novo. Use **Atualizar** para recarregar alterações no disco.
 - **Aparência:** cinco temas, seletor visual de matiz, saturação e brilho, cor atual e prévia. Hexadecimal é opcional. Configurações também inclui escala de texto, movimento e permissões.
@@ -62,7 +62,7 @@ Essas são medianas medidas no motor, sem renderização. A alocação acumulada
 
 Os testes exercitaram escopo de leitura, pontos de nova análise, caminho longo, tamanhos, alocação NTFS, cache e cancelamento, filtros, origem visível no painel, troca de visualização, árvore, treemap, escolha visual de cores, preferências, compressão NTFS, PDF multipágina e WebDAV em servidor HTTP de teste local.
 
-A paridade com TreeSize Free é parcial. O WherePath usa enumeração nativa por diretório, sem leitura direta da MFT. A versão não traz a prévia ao passar o mouse nem todas as opções do editor de filtros e do treemap da referência. MTP físico, compartilhamento SMB real, WebDAV autenticado, integração no menu do Explorador, impressão física e identificação WOF em arquivos reais ainda precisam de validação. MTP e WebDAV estão limitados à leitura; o aplicativo não abre arquivos MTP. O cache descreve o último retrato lido nesta sessão. Use **Atualizar** se os dados mudarem.
+A paridade com TreeSize Free é parcial. O WebVisor usa enumeração nativa por diretório, sem leitura direta da MFT. A versão não traz a prévia ao passar o mouse nem todas as opções do editor de filtros e do treemap da referência. MTP físico, compartilhamento SMB real, WebDAV autenticado, integração no menu do Explorador, impressão física e identificação WOF em arquivos reais ainda precisam de validação. MTP e WebDAV estão limitados à leitura; o aplicativo não abre arquivos MTP. O cache descreve o último retrato lido nesta sessão. Use **Atualizar** se os dados mudarem.
 
 ### Compilar e verificar
 
@@ -72,7 +72,7 @@ Use Windows x64, volume de teste NTFS e SDK .NET 10. O teste de WebDAV usa apena
 dotnet build
 pwsh -File scripts/Verify.ps1
 dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/alpha
-pwsh -File scripts/Verify.ps1 -Portable (Resolve-Path artifacts/alpha/WherePath.exe)
+pwsh -File scripts/Verify.ps1 -Portable (Resolve-Path artifacts/alpha/WebVisor.exe)
 ```
 
 O PDFsharp-WPF é distribuído sob a [licença MIT](licenses/PDFsharp.txt), também disponível no menu **Mais → Licenças**.
