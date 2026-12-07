@@ -51,6 +51,13 @@ internal static partial class Program
             var loading = Elements<StartupView>(explorer).Single();
             IntPtr handle = new WindowInteropHelper(explorer).Handle;
             var size = explorer.RenderSize;
+            using (var systemTheme = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+            {
+                Color system = SystemParameters.HighContrast ? Colors.Black : systemTheme?.GetValue("AppsUseLightTheme") is 0
+                    ? Color.FromRgb(24, 24, 24) : Colors.White;
+                Require(loading.Background is SolidColorBrush brush && brush.Color == system,
+                    "A permissão da primeira abertura usa o tema do Windows");
+            }
             Brush startupFill = loading.Background;
             Require(storage.DirectoriesRead == 0 && !opening.IsCompleted && !store.Load().Configured,
                 "A primeira abertura aguarda consentimento antes de ler ou salvar");

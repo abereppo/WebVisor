@@ -12,7 +12,7 @@ public sealed partial class Explorer
         Func<string, Action<StartupScanProgress>, CancellationToken, Snapshot> scanDisk, string[] args)
     {
         bool needsPermission = !preferences.Configured;
-        startupTheme = preferences.Theme;
+        startupTheme = needsPermission ? "Sistema" : preferences.Theme;
         ApplyPalette();
         UiMotion.AnimateWindow(this, () => CanMove);
 
