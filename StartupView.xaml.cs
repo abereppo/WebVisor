@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 
 namespace WherePath;
@@ -20,6 +21,10 @@ internal sealed partial class StartupView : UserControl
     private CancellationTokenSource? active;
     private readonly TranslateTransform activityOffset = new();
     private Border? activityMark;
+    private static readonly Point GraphCenter = new(26, 24);
+    private readonly (Point Anchor, TranslateTransform Dot, MatrixTransform Edge)[] graphNodes =
+        new (Point, TranslateTransform, MatrixTransform)[3];
+
     public StartupView(Window host, string path, Func<string, Action<StartupScanProgress>, CancellationToken, Snapshot> scan,
         Action? authorize, Func<bool> canMove)
     {
@@ -29,6 +34,8 @@ internal sealed partial class StartupView : UserControl
         this.authorize = authorize;
         this.canMove = canMove;
         InitializeComponent();
+        BuildGraph();
+        DrawGraph();
         if (authorize is not null)
         {
             PermissionDescription.Text = $"O WebVisor precisa ler as pastas do disco do Windows ({path}) para mostrar o espaço ocupado.";
@@ -155,6 +162,45 @@ internal sealed partial class StartupView : UserControl
         var sweep = UiMotion.To(Activity.ActualWidth, TimeSpan.FromMilliseconds(1250), -activityMark.Width);
         sweep.RepeatBehavior = RepeatBehavior.Forever;
         activityOffset.BeginAnimation(TranslateTransform.XProperty, sweep);
+    }
+
+    private void BuildGraph()
+    {
+        Point[] anchors = [new(6, 27), new(46, 6), new(44, 42)];
+        for (int i = 0; i < anchors.Length; i++)
+        {
+            var edge = new MatrixTransform();
+            var link = new Line { X2 = 1, StrokeThickness = 1, Opacity = .72, RenderTransform = edge };
+            link.SetResourceReference(Shape.StrokeProperty, "WpText");
+            System.Windows.Controls.Panel.SetZIndex(link, -1);
+            LoadingGraph.Children.Add(link);
+
+            var dot = new TranslateTransform();
+            var satellite = new Ellipse { Width = 4, Height = 4, RenderTransform = dot };
+            satellite.SetResourceReference(Shape.FillProperty, "WpText");
+            LoadingGraph.Children.Add(satellite);
+            graphNodes[i] = (anchors[i], dot, edge);
+        }
+
+        var center = new Ellipse { Width = 20, Height = 20 };
+        center.SetResourceReference(Shape.FillProperty, "WpAccent");
+        Canvas.SetLeft(center, GraphCenter.X - center.Width / 2);
+        Canvas.SetTop(center, GraphCenter.Y - center.Height / 2);
+        LoadingGraph.Children.Add(center);
+    }
+
+    private void DrawGraph()
+    {
+        for (int i = 0; i < graphNodes.Length; i++)
+        {
+            var (anchor, dot, edge) = graphNodes[i];
+            var position = anchor;
+            var link = position - GraphCenter;
+            double length = link.Length;
+            dot.X = position.X - 2;
+            dot.Y = position.Y - 2;
+            edge.Matrix = new Matrix(link.X, link.Y, -link.Y / length, link.X / length, GraphCenter.X, GraphCenter.Y);
+        }
     }
 
     private void ShowCounts(StartupScanProgress value) =>

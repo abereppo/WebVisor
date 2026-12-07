@@ -7,9 +7,8 @@
     FontFamily="{x:Static local:App.InterfaceFont}" FontSize="14" UseLayoutRounding="True">
     <Grid Background="{DynamicResource WpBackground}">
         <Grid x:Name="LoadingPanel" Visibility="Collapsed">
-            <StackPanel x:Name="ReadingPanel" Width="460" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <TextBlock Text="Preparando o WebVisor" FontSize="21" FontWeight="SemiBold" TextAlignment="Center"/>
-                <TextBlock Text="Lendo as pastas do disco do Windows." Margin="0,8,0,0" TextAlignment="Center"/>
+            <StackPanel x:Name="ReadingPanel" Width="260" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Canvas x:Name="LoadingGraph" Width="54" Height="48" HorizontalAlignment="Center" IsHitTestVisible="False"/>
                 <ProgressBar x:Name="Activity" Width="260" Height="4" Margin="0,17,0,0" IsIndeterminate="True"
                              Background="{DynamicResource WpPanel}"
                              Foreground="{DynamicResource WpAccent}"
