@@ -21,9 +21,11 @@ internal sealed partial class StartupView : UserControl
     private CancellationTokenSource? active;
     private readonly TranslateTransform activityOffset = new();
     private Border? activityMark;
+    private readonly RenderMotion graphFrames = new();
     private static readonly Point GraphCenter = new(26, 24);
     private readonly (Point Anchor, TranslateTransform Dot, MatrixTransform Edge)[] graphNodes =
         new (Point, TranslateTransform, MatrixTransform)[3];
+    private double graphTime;
 
     public StartupView(Window host, string path, Func<string, Action<StartupScanProgress>, CancellationToken, Snapshot> scan,
         Action? authorize, Func<bool> canMove)
@@ -81,6 +83,7 @@ internal sealed partial class StartupView : UserControl
         host.Activated -= ActivityChanged;
         host.Deactivated -= ActivityChanged;
         host.Closed -= HostClosed;
+        graphFrames.Stop();
         activityOffset.BeginAnimation(TranslateTransform.XProperty, null);
         completion.TrySetResult(result);
     }
@@ -136,6 +139,7 @@ internal sealed partial class StartupView : UserControl
                 {
                     active = null;
                     activityOffset.BeginAnimation(TranslateTransform.XProperty, null);
+                    graphFrames.Stop();
                     if (attempt.IsCancellationRequested) return;
                     if (result is Snapshot snapshot) Complete(new(path, snapshot));
                     else if (failed)
@@ -152,6 +156,21 @@ internal sealed partial class StartupView : UserControl
     private void UpdateActivity()
     {
         bool moving = active is not null && host.IsActive && host.WindowState != WindowState.Minimized && canMove();
+        if (moving)
+            graphFrames.Start(elapsed =>
+            {
+                if (!canMove())
+                {
+                    activityOffset.BeginAnimation(TranslateTransform.XProperty, null);
+                    graphTime = 0;
+                    DrawGraph();
+                    return false;
+                }
+                graphTime += elapsed;
+                DrawGraph();
+                return true;
+            });
+        else graphFrames.Stop();
         activityOffset.BeginAnimation(TranslateTransform.XProperty, null);
         Activity.ApplyTemplate();
         activityMark ??= Activity.Template.FindName("ActivityMark", Activity) as Border;
@@ -159,8 +178,8 @@ internal sealed partial class StartupView : UserControl
         activityMark.RenderTransform = activityOffset;
         activityOffset.X = Math.Max(0, (Activity.ActualWidth - activityMark.Width) / 2);
         if (!moving || Activity.ActualWidth <= 0) return;
-        var sweep = UiMotion.To(Activity.ActualWidth, TimeSpan.FromMilliseconds(1250), -activityMark.Width);
-        sweep.RepeatBehavior = RepeatBehavior.Forever;
+        var sweep = new DoubleAnimation(-activityMark.Width, Activity.ActualWidth, TimeSpan.FromMilliseconds(1450))
+            { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }, RepeatBehavior = RepeatBehavior.Forever };
         activityOffset.BeginAnimation(TranslateTransform.XProperty, sweep);
     }
 
@@ -194,7 +213,9 @@ internal sealed partial class StartupView : UserControl
         for (int i = 0; i < graphNodes.Length; i++)
         {
             var (anchor, dot, edge) = graphNodes[i];
-            var position = anchor;
+            double phase = i * 2.1;
+            var position = anchor + new Vector(Math.Sin(graphTime * 3.4 + phase) * 2.5,
+                Math.Sin(graphTime * 2.9 + phase) * 2);
             var link = position - GraphCenter;
             double length = link.Length;
             dot.X = position.X - 2;

@@ -2,7 +2,7 @@
 
 Gerenciador de armazenamento para Windows que mostra o que ocupa espaço, permite explorar pastas em uma interface interativa e revela a origem dos downloads quando disponível.
 
-## 0.7.0 pré-release
+## 0.8.0 pré-release
 
 O Gráfico anima a subida das barras ao abrir a visualização ou trocar de pasta e fica alinhado com o painel de conteúdo. Os menus contextuais têm divisórias mais discretas e os rótulos ficam mais perto da borda esquerda. A interface usa Cascadia Code e respeita a preferência de movimento reduzido.
 
