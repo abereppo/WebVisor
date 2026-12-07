@@ -47,7 +47,8 @@ public sealed partial class Explorer
         bool animate = CanMove;
         if (animate)
         {
-            foreach (var key in new[] { "WpBackground", "WpPanel", "WpText", "WpMuted", "WpAccent" })
+            foreach (var key in new[] { "WpBackground", "WpPanel", "WpText", "WpMuted", "WpAccent",
+                "WpStartupInk", "WpStartupGraphicAccent", "WpStartupTrack" })
                 loading.Resources[key] = Resources[key];
         }
         startupTheme = null;
