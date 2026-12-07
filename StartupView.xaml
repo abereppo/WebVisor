@@ -1,0 +1,64 @@
+<UserControl x:Class="WherePath.StartupView" x:ClassModifier="internal"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:WherePath"
+    Background="{DynamicResource WpBackground}"
+    Foreground="{DynamicResource WpText}"
+    FontFamily="{x:Static local:App.InterfaceFont}" FontSize="14" UseLayoutRounding="True">
+    <Grid Background="{DynamicResource WpBackground}">
+        <Grid x:Name="LoadingPanel" Visibility="Collapsed">
+            <StackPanel x:Name="ReadingPanel" Width="460" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock Text="Preparando o WebVisor" FontSize="21" FontWeight="SemiBold" TextAlignment="Center"/>
+                <TextBlock Text="Lendo as pastas do disco do Windows." Margin="0,8,0,0" TextAlignment="Center"/>
+                <ProgressBar x:Name="Activity" Width="260" Height="4" Margin="0,17,0,0" IsIndeterminate="True"
+                             Background="{DynamicResource WpPanel}"
+                             Foreground="{DynamicResource WpAccent}"
+                             AutomationProperties.Name="Varredura do disco do Windows">
+                    <ProgressBar.Template>
+                        <ControlTemplate TargetType="ProgressBar">
+                            <Grid ClipToBounds="True">
+                                <Border CornerRadius="2" Background="{TemplateBinding Background}"/>
+                                <Border x:Name="ActivityMark" Width="64" HorizontalAlignment="Left" CornerRadius="2"
+                                        Background="{TemplateBinding Foreground}"/>
+                            </Grid>
+                        </ControlTemplate>
+                    </ProgressBar.Template>
+                </ProgressBar>
+                <TextBlock x:Name="Counts" Margin="0,10,0,0" FontSize="12" TextAlignment="Center" TextWrapping="Wrap"
+                           Foreground="{DynamicResource WpText}"/>
+            </StackPanel>
+            <Button x:Name="Cancel" Content="Cancelar" Padding="9,5" Margin="0,0,20,16"
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="Transparent"
+                    Foreground="{DynamicResource WpText}" Click="Exit_Click"/>
+            <StackPanel x:Name="FailurePanel" Width="460" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Visibility="Collapsed">
+                <TextBlock Text="Não foi possível ler o disco do Windows" FontSize="21" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock Text="Você pode tentar ler o disco novamente ou sair do WebVisor." Margin="0,8,0,0" TextWrapping="Wrap"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
+                    <Button x:Name="Retry" Content="Tentar novamente" Padding="12,6" Margin="0,0,8,0" Click="Retry_Click" />
+                    <Button Content="Sair" Padding="12,6" Click="Exit_Click" />
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+        <Grid x:Name="PermissionOverlay" Visibility="Collapsed">
+            <Border Background="{DynamicResource WpStartupBackdrop}" />
+            <Border x:Name="PermissionCard" Width="490" Margin="24" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    CornerRadius="14" Padding="24" BorderThickness="1"
+                    Background="{DynamicResource WpPanel}" BorderBrush="{DynamicResource WpStartupOutline}"
+                    AutomationProperties.Name="Permissão para ler o disco" AutomationProperties.IsDialog="True"
+                    KeyboardNavigation.TabNavigation="Cycle">
+                <StackPanel>
+                    <TextBlock Text="Permitir leitura do disco?" FontSize="21" FontWeight="SemiBold" />
+                    <TextBlock x:Name="PermissionDescription" Margin="0,12,0,0" TextWrapping="Wrap"/>
+                    <TextBlock Margin="0,10,0,0" TextWrapping="Wrap" Foreground="{DynamicResource WpMuted}"
+                        Text="Você pode autorizar outros discos em Configurações › Permissões."/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,22,0,0">
+                        <Button x:Name="Deny" Content="Não permitir" Padding="12,7" Margin="0,0,8,0" Click="Exit_Click" />
+                        <Button Content="Permitir leitura" Padding="12,7" Click="Allow_Click"
+                                Background="{DynamicResource WpAccent}" Foreground="{DynamicResource WpStartupAccentText}"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>
