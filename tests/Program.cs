@@ -46,6 +46,11 @@ internal static partial class Program
                 NavigatorSources(workspace);
                 return 0;
             }
+            if (args.LastOrDefault() == "--startup-only")
+            {
+                StartupChecks(workspace, args[..^1]);
+                return 0;
+            }
             MotionChecks();
             try { storage.Scan(path, [], default); throw new InvalidOperationException("Leitura fora da seleção."); }
             catch (UnauthorizedAccessException) { }

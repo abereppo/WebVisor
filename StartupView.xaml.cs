@@ -9,60 +9,100 @@ namespace WherePath;
 internal readonly record struct StartupScanProgress(long Visited, int Skipped);
 internal sealed record StartupScanResult(string Path, Snapshot Snapshot);
 
-internal sealed partial class StartupWindow : Window
+internal sealed partial class StartupView : UserControl
 {
+    private readonly Window host;
     private readonly string path;
     private readonly Func<string, Action<StartupScanProgress>, CancellationToken, Snapshot> scan;
+    private readonly Action? authorize;
+    private readonly Func<bool> canMove;
     private readonly TaskCompletionSource<StartupScanResult?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private CancellationTokenSource? active;
     private readonly TranslateTransform activityOffset = new();
     private Border? activityMark;
-    internal string Motion { get; set; } = "Sistema";
-
-    public StartupWindow(string path, Func<string, Action<StartupScanProgress>, CancellationToken, Snapshot> scan)
+    public StartupView(Window host, string path, Func<string, Action<StartupScanProgress>, CancellationToken, Snapshot> scan,
+        Action? authorize, Func<bool> canMove)
     {
+        this.host = host;
         this.path = path;
         this.scan = scan;
+        this.authorize = authorize;
+        this.canMove = canMove;
         InitializeComponent();
+        if (authorize is not null)
+        {
+            PermissionDescription.Text = $"O WebVisor precisa ler as pastas do disco do Windows ({path}) para mostrar o espaço ocupado.";
+            PermissionOverlay.Visibility = Visibility.Visible;
+        }
+        else LoadingPanel.Visibility = Visibility.Visible;
         Activity.SizeChanged += (_, _) => UpdateActivity();
-        StateChanged += (_, _) => UpdateActivity();
-        Activated += (_, _) => UpdateActivity();
-        Deactivated += (_, _) => UpdateActivity();
+        Loaded += Begin;
+        host.StateChanged += ActivityChanged;
+        host.Activated += ActivityChanged;
+        host.Deactivated += ActivityChanged;
+        host.Closed += HostClosed;
     }
 
     public Task<StartupScanResult?> Completion => completion.Task;
 
-    protected override async void OnContentRendered(EventArgs e)
+    private async void Begin(object sender, RoutedEventArgs e)
     {
-        base.OnContentRendered(e);
-        await Run();
+        Loaded -= Begin;
+        if (authorize is null)
+        {
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
+            await Run();
+        }
+        else
+        {
+            Deny.Focus();
+            if (canMove()) UiMotion.Reveal(PermissionCard, 7, UiMotion.SurfaceDuration);
+        }
     }
 
-    protected override void OnClosed(EventArgs e)
+    private void ActivityChanged(object? sender, EventArgs e) => UpdateActivity();
+
+    private void HostClosed(object? sender, EventArgs e)
     {
         active?.Cancel();
+        Complete(null);
+    }
+
+    private void Complete(StartupScanResult? result)
+    {
+        host.StateChanged -= ActivityChanged;
+        host.Activated -= ActivityChanged;
+        host.Deactivated -= ActivityChanged;
+        host.Closed -= HostClosed;
         activityOffset.BeginAnimation(TranslateTransform.XProperty, null);
-        completion.TrySetResult(null);
-        base.OnClosed(e);
+        completion.TrySetResult(result);
     }
 
     private async void Retry_Click(object sender, RoutedEventArgs e) => await Run();
-    private void Exit_Click(object sender, RoutedEventArgs e) => Close();
+    private void Exit_Click(object sender, RoutedEventArgs e) => host.Close();
+
+    private async void Allow_Click(object sender, RoutedEventArgs e)
+    {
+        authorize?.Invoke();
+        PermissionOverlay.Visibility = Visibility.Collapsed;
+        LoadingPanel.Visibility = Visibility.Visible;
+        Cancel.Focus();
+        if (canMove()) UiMotion.Fade(LoadingPanel, 0, 1, UiMotion.SurfaceDuration);
+        await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
+        await Run();
+    }
 
     private async Task Run()
     {
         if (active is not null || completion.Task.IsCompleted) return;
         using var attempt = new CancellationTokenSource();
         active = attempt;
-        Heading.Text = "Preparando o WebVisor";
-        Description.Text = $"Lendo as pastas do disco do Windows ({path}).";
-        Activity.IsIndeterminate = true;
-        Activity.Visibility = Visibility.Visible;
+        ReadingPanel.Visibility = Visibility.Visible;
+        Cancel.Visibility = Visibility.Visible;
+        FailurePanel.Visibility = Visibility.Collapsed;
+        Cancel.Focus();
         UpdateActivity();
-        Counts.Visibility = Visibility.Visible;
         ShowCounts(default);
-        Retry.Visibility = Visibility.Collapsed;
-        Exit.Content = "Cancelar";
 
         void Report(StartupScanProgress value)
         {
@@ -90,16 +130,12 @@ internal sealed partial class StartupWindow : Window
                     active = null;
                     activityOffset.BeginAnimation(TranslateTransform.XProperty, null);
                     if (attempt.IsCancellationRequested) return;
-                    if (result is Snapshot snapshot) completion.TrySetResult(new(path, snapshot));
+                    if (result is Snapshot snapshot) Complete(new(path, snapshot));
                     else if (failed)
                     {
-                        Heading.Text = "Não foi possível ler o disco do Windows";
-                        Description.Text = "Você pode tentar ler o disco novamente ou sair do WebVisor.";
-                        Activity.IsIndeterminate = false;
-                        Activity.Visibility = Visibility.Collapsed;
-                        Counts.Visibility = Visibility.Collapsed;
-                        Exit.Content = "Sair";
-                        Retry.Visibility = Visibility.Visible;
+                        ReadingPanel.Visibility = Visibility.Collapsed;
+                        Cancel.Visibility = Visibility.Collapsed;
+                        FailurePanel.Visibility = Visibility.Visible;
                         Retry.Focus();
                     }
                 }, DispatcherPriority.Background);
@@ -108,18 +144,19 @@ internal sealed partial class StartupWindow : Window
 
     private void UpdateActivity()
     {
+        bool moving = active is not null && host.IsActive && host.WindowState != WindowState.Minimized && canMove();
         activityOffset.BeginAnimation(TranslateTransform.XProperty, null);
         Activity.ApplyTemplate();
         activityMark ??= Activity.Template.FindName("ActivityMark", Activity) as Border;
         if (activityMark is null) return;
         activityMark.RenderTransform = activityOffset;
         activityOffset.X = Math.Max(0, (Activity.ActualWidth - activityMark.Width) / 2);
-        if (active is null || !IsActive || Activity.ActualWidth <= 0 || WindowState == WindowState.Minimized || !UiMotion.Enabled(Motion)) return;
+        if (!moving || Activity.ActualWidth <= 0) return;
         var sweep = UiMotion.To(Activity.ActualWidth, TimeSpan.FromMilliseconds(1250), -activityMark.Width);
         sweep.RepeatBehavior = RepeatBehavior.Forever;
         activityOffset.BeginAnimation(TranslateTransform.XProperty, sweep);
     }
 
     private void ShowCounts(StartupScanProgress value) =>
-        Counts.Text = $"Pastas visitadas: {value.Visited:N0}   ·   Itens ignorados: {value.Skipped:N0}";
+        Counts.Text = $"Pastas varridas: {value.Visited:N0}  |  Itens ignorados: {value.Skipped:N0}";
 }

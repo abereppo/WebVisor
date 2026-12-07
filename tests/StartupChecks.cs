@@ -4,6 +4,8 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
 using Microsoft.Win32.SafeHandles;
 using WherePath;
 
@@ -22,6 +24,7 @@ internal static partial class Program
             StartupNavigation(source, branch, args);
         }
 
+        StartupPermissionDenied(source, fixture);
         StartupRetry(fixture);
         StartupCancel(source);
         MeasureStartup(fixture);
@@ -33,33 +36,45 @@ internal static partial class Program
         using var resume = new ManualResetEventSlim();
         var storage = new Storage();
         var store = new PreferenceStore(Path.Combine(Path.GetDirectoryName(source)!, "startup-preferences.json"));
-        var preferences = new Preferences { Motion = "Reduzir", Details = false, Drives = [@"Z:\"], Unit = "B", Precision = 0 };
+        var preferences = new Preferences { Motion = "Reduzir", Details = false, Theme = "WherePath", Unit = "B", Precision = 0 };
         store.Save(preferences);
-        var loading = new StartupWindow(source, (path, report, token) => storage.WarmUp(path, value =>
+        var explorer = StartupExplorer(storage, preferences, store);
+        var opening = explorer.OpenStartup(source, (path, report, token) => storage.WarmUp(path, value =>
         {
             Require(path == source, "Somente a raiz escolhida foi entregue ao motor");
             report(value);
             if (value.Visited == 1) resume.Wait(token);
-        }, token));
-        var application = Application.Current;
-        var opening = App.OpenExplorer(application, loading, storage, store, []);
+        }, token), []);
         try
         {
-            WaitFor(() => Elements<TextBlock>(loading).Any(text => text.Text == "Pastas visitadas: 1   ·   Itens ignorados: 0"));
-            Require(loading.IsVisible && application.MainWindow == loading && !opening.IsCompleted && storage.DirectoriesRead == 1 &&
-                !application.Windows.OfType<Explorer>().Any(), "Carregamento visível antes da conclusão");
+            WaitFor(() => Elements<Button>(explorer).Any(button => Equals(button.Content, "Permitir leitura") && button.IsVisible));
+            var loading = Elements<StartupView>(explorer).Single();
+            IntPtr handle = new WindowInteropHelper(explorer).Handle;
+            var size = explorer.RenderSize;
+            Brush startupFill = loading.Background;
+            Require(storage.DirectoriesRead == 0 && !opening.IsCompleted && !store.Load().Configured,
+                "A primeira abertura aguarda consentimento antes de ler ou salvar");
+            Capture(explorer, args, "permissao-inicial");
+            Click(explorer, "Permitir leitura");
+            WaitFor(() => Elements<TextBlock>(explorer).Any(text => text.Text == "Pastas varridas: 1  |  Itens ignorados: 0"));
+            Require(explorer.IsVisible && Application.Current.MainWindow == explorer && !opening.IsCompleted &&
+                explorer.RenderSize == size && loading.ActualWidth >= size.Width - 1 && loading.ActualHeight >= size.Height - 33 &&
+                Equals(startupFill, loading.Background) && storage.DirectoriesRead == 1,
+                "O carregamento mantém o tamanho, tema inicial e janela enquanto a leitura avança");
+            Require(store.Load().Configured && store.Load().Drives.SequenceEqual([source]),
+                "O primeiro aceite autoriza e salva somente o disco oferecido");
             Console.WriteLine("PASS INIT-01");
             Console.WriteLine("PASS INIT-02");
-            Capture(loading, args, "inicializacao");
+            Capture(explorer, args, "inicializacao");
             resume.Set();
             WaitFor(() => opening.IsCompleted);
             opening.GetAwaiter().GetResult();
-            var explorer = (Explorer)application.MainWindow;
             WaitFor(() => Elements<TextBlock>(explorer).Any(text => text.Text == "Projetos\n127 B"));
 
-            Require(!loading.IsVisible && explorer.IsVisible && storage.DirectoriesRead == 4 &&
+            Require(!loading.IsVisible && explorer.IsVisible && storage.DirectoriesRead == 4 && explorer.RenderSize == size &&
+                new WindowInteropHelper(explorer).Handle == handle && Application.Current.MainWindow == explorer &&
                 Elements<TextBlock>(explorer).Any(text => text.Text == Path.GetFileName(source)),
-                "Explorador abre na raiz medida com totais imediatos");
+                "A Teia aparece na mesma janela, com os totais e o disco já em foco");
             Console.WriteLine("PASS INIT-03");
             Require(Elements<Button>(explorer).Any(button => AutomationProperties.GetName(button) == "Localização atual" &&
                 AutomationProperties.GetHelpText(button) == "1 item ignorado. Tamanho parcial.") &&
@@ -74,7 +89,7 @@ internal static partial class Program
             string alias = Path.Combine(source, "projetos");
             var sameFolder = storage.Scan(alias, [source], default);
             Require(storage.DirectoriesRead == 6 && sameFolder.Folders.Single().Size == 127,
-                "Um caminho com outra capitalização conserva os totais da pasta já medida");
+                $"Um caminho com outra capitalização conserva os totais da pasta já medida (leituras: {storage.DirectoriesRead})");
             File.WriteAllBytes(Path.Combine(branch, "Fontes", "exemplo.txt"), new byte[171]);
             var filtered = storage.Scan(branch, [source], new("ausente"), null, default);
             Require(filtered.Folders.Single().Size == 0, "O filtro não recupera totais incompatíveis do índice inicial");
@@ -84,29 +99,67 @@ internal static partial class Program
         }
         finally
         {
-            if (loading.IsVisible) loading.Close();
-            if (application.MainWindow is Explorer explorer) explorer.Close();
+            if (explorer.IsVisible) explorer.Close();
         }
+    }
+
+    private static Explorer StartupExplorer(Storage storage, Preferences preferences, PreferenceStore store)
+    {
+        var explorer = new Explorer(storage, preferences, store, null, () => [], deferStartup: true);
+        Application.Current.MainWindow = explorer;
+        return explorer;
+    }
+
+    private static void StartupPermissionDenied(string source, string fixture)
+    {
+        var storage = new Storage();
+        var store = new PreferenceStore(Path.Combine(fixture, "startup-denied.json"));
+        var explorer = StartupExplorer(storage, new() { Motion = "Reduzir" }, store);
+        var opening = explorer.OpenStartup(source, storage.WarmUp, []);
+        Click(explorer, "Não permitir");
+        WaitFor(() => opening.IsCompleted);
+        opening.GetAwaiter().GetResult();
+        Require(!explorer.IsVisible && storage.DirectoriesRead == 0 && !store.Load().Configured,
+            "Negar encerra o aplicativo sem ler ou gravar permissões");
+
+        var revoked = new Preferences { Configured = true, Motion = "Reduzir" };
+        explorer = StartupExplorer(storage, revoked, store);
+        opening = explorer.OpenStartup(source, storage.WarmUp, []);
+        try
+        {
+            WaitFor(() => opening.IsCompleted);
+            Require(explorer.IsVisible && storage.DirectoriesRead == 0 && revoked.Drives.Count == 0 &&
+                !Elements<StartupView>(explorer).Any(),
+                "O disco revogado nas configurações não é lido nem autorizado de novo ao abrir");
+        }
+        finally { explorer.Close(); }
+        Console.WriteLine("PASS INIT-PERMISSAO");
     }
 
     private static void StartupRetry(string fixture)
     {
         string missing = Path.Combine(fixture, "Nova raiz");
         var storage = new Storage();
-        var loading = new StartupWindow(missing, storage.WarmUp);
-        loading.Show();
+        var explorer = StartupExplorer(storage, new() { Configured = true, Motion = "Ativar", Theme = "Escuro", Drives = [missing] }, new());
+        var opening = explorer.OpenStartup(missing, storage.WarmUp, []);
         try
         {
-            WaitFor(() => Elements<Button>(loading).Any(button => Equals(button.Content, "Tentar novamente") && button.IsVisible));
-            Require(!loading.Completion.IsCompleted && Find<Button>(loading, button => Equals(button.Content, "Sair")).IsVisible,
-                "Falha na raiz mantém ações de recuperação");
+            WaitFor(() => Elements<Button>(explorer).Any(button => Equals(button.Content, "Tentar novamente") && button.IsVisible));
+            var loading = Elements<StartupView>(explorer).Single();
+            Require(!opening.IsCompleted && loading.Background is SolidColorBrush { Color: var color } &&
+                color == Color.FromRgb(24, 24, 24) && Find<Button>(loading, button => Equals(button.Content, "Sair")).IsVisible,
+                "A abertura autorizada usa o tema salvo e a falha oferece recuperação");
+            IntPtr handle = new WindowInteropHelper(explorer).Handle;
             Directory.CreateDirectory(missing);
             Click(loading, "Tentar novamente");
-            WaitFor(() => loading.Completion.IsCompleted);
-            Require(loading.Completion.Result?.Path == missing, "Nova tentativa abre a raiz disponível");
+            WaitFor(() => opening.IsCompleted);
+            opening.GetAwaiter().GetResult();
+            WaitFor(() => !loading.IsVisible);
+            Require(loading.Completion.Result?.Path == missing && new WindowInteropHelper(explorer).Handle == handle &&
+                explorer.IsVisible, "Nova tentativa abre a raiz e conclui o fade na mesma janela");
             Console.WriteLine("PASS INIT-06");
         }
-        finally { loading.Close(); }
+        finally { explorer.Close(); }
     }
 
     private static void StartupCancel(string source)
@@ -124,24 +177,24 @@ internal static partial class Program
         Require(storage.DirectoriesRead - before == 4, "Nenhum total da leitura cancelada chega ao cache");
 
         using var worker = new ManualResetEventSlim();
-        var loading = new StartupWindow(source, (_, report, token) =>
+        var explorer = StartupExplorer(storage, new() { Configured = true, Motion = "Reduzir", Drives = [source] }, new());
+        var opening = explorer.OpenStartup(source, (_, report, token) =>
         {
             report(new(1, 0));
             token.WaitHandle.WaitOne();
             worker.Set();
             token.ThrowIfCancellationRequested();
             throw new InvalidOperationException("Trabalho continuou após sair");
-        });
-        loading.Show();
+        }, []);
         try
         {
-            WaitFor(() => Elements<TextBlock>(loading).Any(text => text.Text.StartsWith("Pastas visitadas: 1")));
-            Click(loading, "Cancelar");
-            WaitFor(() => worker.IsSet && loading.Completion.IsCompleted);
-            Require(loading.Completion.Result is null && !loading.IsVisible, "Cancelar encerra a tela e sinaliza a tarefa");
+            WaitFor(() => Elements<TextBlock>(explorer).Any(text => text.Text.StartsWith("Pastas varridas: 1")));
+            Click(explorer, "Cancelar");
+            WaitFor(() => worker.IsSet && opening.IsCompleted);
+            Require(!explorer.IsVisible, "Cancelar encerra a tela e sinaliza a tarefa");
             Console.WriteLine("PASS INIT-07");
         }
-        finally { if (loading.IsVisible) loading.Close(); }
+        finally { if (explorer.IsVisible) explorer.Close(); }
     }
 
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode)]
@@ -163,47 +216,40 @@ internal static partial class Program
         using var process = Process.GetCurrentProcess();
         var storage = new Storage();
         double scanMs = 0;
-        var loading = new StartupWindow(root, (path, progress, token) =>
+        var explorer = StartupExplorer(storage, new() { Configured = true, Motion = "Reduzir", Drives = [root] }, new());
+        Snapshot? snapshot = null;
+        Snapshot Scan(string path, Action<StartupScanProgress> progress, CancellationToken token)
         {
             var scanTime = Stopwatch.StartNew();
             var result = storage.WarmUp(path, progress, token);
             scanMs = scanTime.Elapsed.TotalMilliseconds;
-            return result;
-        });
+            return snapshot = result;
+        }
         process.Refresh();
         long ramStart = process.WorkingSet64;
         TimeSpan cpuStart = process.TotalProcessorTime;
         var elapsed = Stopwatch.StartNew();
-        Snapshot snapshot;
-        Explorer? explorer = null;
-        loading.Show();
+        var opening = explorer.OpenStartup(root, Scan, []);
         try
         {
-            WaitFor(() => loading.Completion.IsCompleted);
-            var startup = loading.Completion.Result!;
-            snapshot = startup.Snapshot;
-            bool rendered = false;
-            explorer = new Explorer(storage, new() { Motion = "Reduzir" }, new(), startup, () => []);
-            explorer.ContentRendered += (_, _) => rendered = true;
-            explorer.Show();
-            loading.Close();
-            WaitFor(() => rendered);
+            WaitFor(() => opening.IsCompleted);
+            opening.GetAwaiter().GetResult();
+            WaitFor(() => Elements<Canvas>(explorer).Any(canvas => canvas.ActualWidth > 0));
             elapsed.Stop();
         }
         finally
         {
-            if (loading.IsVisible) loading.Close();
-            explorer?.Close();
+            explorer.Close();
         }
         process.Refresh();
         double cpu = (process.TotalProcessorTime - cpuStart).TotalMilliseconds;
         double ramEnd = process.WorkingSet64 / (1024d * 1024d);
         long folders = storage.DirectoriesRead;
         int files = branches * leaves * filesPerLeaf;
-        Require(snapshot.Folders.Sum(branch => branch.FileCount) == files && folders == 1 + branches + branches * leaves,
+        Require(snapshot is not null && snapshot.Folders.Sum(branch => branch.FileCount) == files && folders == 1 + branches + branches * leaves,
             "Contagem da fonte sintética confere");
         var navigation = Stopwatch.StartNew();
-        storage.Scan(snapshot.Folders[0].Path, [root], default);
+        storage.Scan(snapshot!.Folders[0].Path, [root], default);
         navigation.Stop();
         Require(storage.DirectoriesRead == folders + 1, "Revisita mede somente o nível atual");
         Console.WriteLine(FormattableString.Invariant($"METRICS startup files={files} folders={folders} ui_ms={elapsed.Elapsed.TotalMilliseconds:F2} scan_ms={scanMs:F2} cpu_ms={cpu:F2} working_set_before_mib={ramStart / (1024d * 1024d):F2} working_set_after_mib={ramEnd:F2} revisit_ms={navigation.Elapsed.TotalMilliseconds:F2}"));

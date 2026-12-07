@@ -36,7 +36,7 @@ public sealed partial class Explorer
         renderedTheme = EffectiveTheme();
         renderedMotion = CanMove;
         Palette(renderedTheme);
-        if (preferences.Colors.TryGetValue(preferences.Theme + "/Fundo", out var custom) && IsHex(custom))
+        if (preferences.Colors.TryGetValue(ThemeKey + "/Fundo", out var custom) && IsHex(custom))
         {
             panel = Mix(background, ContrastText(background), .075);
             surface = Mix(background, ContrastText(background), .025);
@@ -63,6 +63,9 @@ public sealed partial class Explorer
         resources["WpTreeSizeFont"] = 11 * preferences.TextScale;
         resources["WpAccent"] = accent;
         resources["WpBorder"] = themeBorder;
+        resources["WpStartupOutline"] = SubtleOutline;
+        resources["WpStartupBackdrop"] = new SolidColorBrush(Color.FromArgb(100, 7, 9, 14));
+        resources["WpStartupAccentText"] = ContrastText(accent);
         resources["WpMenuDivider"] = Mix(panel, themeBorder, .48);
         resources["WpThumb"] = themeThumb;
         var popupAnimation = CanMove ? PopupAnimation.Fade : PopupAnimation.None;

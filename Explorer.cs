@@ -19,7 +19,9 @@ public sealed partial class Explorer : Window
     private readonly Storage storage;
     private readonly Preferences preferences;
     private readonly PreferenceStore store;
-    private readonly string? startupPath;
+    private readonly bool discoverVolumes;
+    private string? startupPath;
+    private string? startupTheme;
     private readonly Border explorerSurface = new();
     private string? renderedTheme;
     private bool renderedMotion;
@@ -56,18 +58,15 @@ public sealed partial class Explorer : Window
         Func<IReadOnlyList<Volume>>? drives = null) : this(storage, preferences, store, null, drives) { }
 
     internal Explorer(Storage storage, Preferences preferences, PreferenceStore store,
-        StartupScanResult? startup, Func<IReadOnlyList<Volume>>? drives)
+        StartupScanResult? startup, Func<IReadOnlyList<Volume>>? drives, bool deferStartup = false)
     {
         this.storage = storage;
         this.preferences = preferences;
         this.store = store;
-        startupPath = startup?.Path;
+        discoverVolumes = drives is null;
         if (startup is not null)
         {
-            current = startup.Path;
-            if (!RemoteSources.IsVirtual(startup.Path) && Path.GetPathRoot(startup.Path) == startup.Path)
-                navigatorRoot = startup.Path;
-            snapshot = startup.Snapshot;
+            SetStartupResult(startup);
             preferences.Configured = true;
             if (!preferences.Drives.Any(path => Storage.SameTarget(path, startup.Path)))
                 preferences.Drives.Add(startup.Path);
@@ -86,13 +85,14 @@ public sealed partial class Explorer : Window
         AllowDrop = true;
         DragOver += (_, e) =>
         {
-            e.Effects = preferences.EnableDragDrop && e.Data.GetDataPresent(DataFormats.FileDrop)
+            e.Effects = startupTheme is null && preferences.EnableDragDrop && e.Data.GetDataPresent(DataFormats.FileDrop)
                 ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
         };
         Drop += (_, e) =>
         {
-            if (!preferences.EnableDragDrop || e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: 1 } paths) return;
+            if (startupTheme is not null || !preferences.EnableDragDrop ||
+                e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: 1 } paths) return;
             string? path = Directory.Exists(paths[0]) ? paths[0] : Path.GetDirectoryName(paths[0]);
             if (path is not null) AuthorizeAndOpen(path);
             e.Handled = true;
@@ -118,20 +118,25 @@ public sealed partial class Explorer : Window
             SystemEvents.UserPreferenceChanged -= SystemPreferenceChanged;
         };
         SystemEvents.UserPreferenceChanged += SystemPreferenceChanged;
+        if (deferStartup) return;
         settings = preferences.Configured ? null : "Permissões";
         Render();
-        if (drives is null) Loaded += async (_, _) => await RefreshVolumes();
+        if (discoverVolumes) Loaded += async (_, _) => await RefreshVolumes();
     }
 
     private bool CanMove => UiMotion.Enabled(preferences.Motion);
+    private string ThemeKey => startupTheme ?? preferences.Theme;
 
     private void SystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs args) =>
         Dispatcher.InvokeAsync(() =>
         {
             if (windowClosed) return;
-            if ((preferences.Theme == "Sistema" && EffectiveTheme() != renderedTheme) ||
+            if ((ThemeKey == "Sistema" && EffectiveTheme() != renderedTheme) ||
                 (preferences.Motion == "Sistema" && CanMove != renderedMotion))
-                Render();
+            {
+                if (startupTheme is null) Render();
+                else ApplyPalette();
+            }
         });
 
     private static Brush Paint(string hex)
@@ -143,7 +148,7 @@ public sealed partial class Explorer : Window
 
     private string EffectiveTheme()
     {
-        if (preferences.Theme != "Sistema") return preferences.Theme;
+        if (ThemeKey != "Sistema") return ThemeKey;
         if (SystemParameters.HighContrast) return "Alto contraste";
         using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
         return key?.GetValue("AppsUseLightTheme") is 0 ? "Escuro" : "Claro";
@@ -171,7 +176,7 @@ public sealed partial class Explorer : Window
     }
 
     private string Custom(string key, string fallback) =>
-        preferences.Colors.TryGetValue(preferences.Theme + "/" + key, out string? value) && IsHex(value) ? value : fallback;
+        preferences.Colors.TryGetValue(ThemeKey + "/" + key, out string? value) && IsHex(value) ? value : fallback;
 
     private static bool IsHex(string? value) =>
         value is { Length: 7 } && value[0] == '#' && value.Skip(1).All(Uri.IsHexDigit);
