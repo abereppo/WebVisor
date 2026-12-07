@@ -982,13 +982,17 @@ public sealed partial class Explorer : Window
     internal static Brush ContrastText(Brush fill)
     {
         if (fill is not SolidColorBrush brush) return Brushes.Black;
+        return RelativeLuminance(brush.Color) > .179 ? Brushes.Black : Brushes.White;
+    }
+
+    private static double RelativeLuminance(Color color)
+    {
         static double Linear(byte channel)
         {
             double value = channel / 255d;
             return value <= .04045 ? value / 12.92 : Math.Pow((value + .055) / 1.055, 2.4);
         }
-        return .2126 * Linear(brush.Color.R) + .7152 * Linear(brush.Color.G) +
-            .0722 * Linear(brush.Color.B) > .179 ? Brushes.Black : Brushes.White;
+        return .2126 * Linear(color.R) + .7152 * Linear(color.G) + .0722 * Linear(color.B);
     }
 
     private static DataTemplate ThemePreview(string theme)

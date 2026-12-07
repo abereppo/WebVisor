@@ -190,19 +190,19 @@ internal sealed partial class StartupView : UserControl
         {
             var edge = new MatrixTransform();
             var link = new Line { X2 = 1, StrokeThickness = 1, Opacity = .72, RenderTransform = edge };
-            link.SetResourceReference(Shape.StrokeProperty, "WpText");
+            link.SetResourceReference(Shape.StrokeProperty, "WpStartupInk");
             System.Windows.Controls.Panel.SetZIndex(link, -1);
             LoadingGraph.Children.Add(link);
 
             var dot = new TranslateTransform();
             var satellite = new Ellipse { Width = 4, Height = 4, RenderTransform = dot };
-            satellite.SetResourceReference(Shape.FillProperty, "WpText");
+            satellite.SetResourceReference(Shape.FillProperty, "WpStartupInk");
             LoadingGraph.Children.Add(satellite);
             graphNodes[i] = (anchors[i], dot, edge);
         }
 
         var center = new Ellipse { Width = 20, Height = 20 };
-        center.SetResourceReference(Shape.FillProperty, "WpAccent");
+        center.SetResourceReference(Shape.FillProperty, "WpStartupGraphicAccent");
         Canvas.SetLeft(center, GraphCenter.X - center.Width / 2);
         Canvas.SetTop(center, GraphCenter.Y - center.Height / 2);
         LoadingGraph.Children.Add(center);

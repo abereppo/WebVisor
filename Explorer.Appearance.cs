@@ -66,6 +66,10 @@ public sealed partial class Explorer
         resources["WpStartupOutline"] = SubtleOutline;
         resources["WpStartupBackdrop"] = new SolidColorBrush(Color.FromArgb(100, 7, 9, 14));
         resources["WpStartupAccentText"] = ContrastText(accent);
+        var startupInk = StartupContrast(foreground, 4.5);
+        resources["WpStartupInk"] = startupInk;
+        resources["WpStartupGraphicAccent"] = StartupContrast(accent, 3);
+        resources["WpStartupTrack"] = Mix(background, startupInk, renderedTheme == "Alto contraste" ? .58 : .32);
         resources["WpMenuDivider"] = Mix(panel, themeBorder, .48);
         resources["WpThumb"] = themeThumb;
         var popupAnimation = CanMove ? PopupAnimation.Fade : PopupAnimation.None;
@@ -77,6 +81,15 @@ public sealed partial class Explorer
         resources[SystemColors.ControlTextBrushKey] = foreground;
         resources[SystemColors.HighlightBrushKey] = accent;
         resources[SystemColors.HighlightTextBrushKey] = ContrastText(accent);
+    }
+
+    private Brush StartupContrast(Brush brush, double minimum)
+    {
+        double surfaceLuminance = RelativeLuminance(((SolidColorBrush)background).Color);
+        double inkLuminance = RelativeLuminance(((SolidColorBrush)brush).Color);
+        double contrast = (Math.Max(surfaceLuminance, inkLuminance) + .05) /
+            (Math.Min(surfaceLuminance, inkLuminance) + .05);
+        return contrast >= minimum ? brush : ContrastText(background);
     }
 
     private static Brush Mix(Brush first, Brush second, double fraction)
