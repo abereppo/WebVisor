@@ -31,19 +31,25 @@ public sealed partial class Explorer
         };
     }
 
-    private void PublishPalette()
+    private void ApplyPalette()
     {
+        renderedTheme = EffectiveTheme();
+        renderedMotion = CanMove;
+        Palette(renderedTheme);
         if (preferences.Colors.TryGetValue(preferences.Theme + "/Fundo", out var custom) && IsHex(custom))
         {
             panel = Mix(background, ContrastText(background), .075);
             surface = Mix(background, ContrastText(background), .025);
         }
-        double contrast = preferences.Theme == "Alto contraste" || preferences.Theme == "Sistema" && SystemParameters.HighContrast ? .70 : .20;
+        double contrast = renderedTheme == "Alto contraste" ? .70 : .20;
         themeBorder = Mix(panel, foreground, contrast);
         themeThumb = Mix(panel, foreground, .46);
         webNodeFill = Mix(foreground, accent, .26);
         Resources["WpTreeMotion"] = CanMove;
         SetThemeResources(this);
+        Background = background;
+        explorerSurface.Background = background;
+        Foreground = foreground;
     }
 
     private void SetThemeResources(Window window)

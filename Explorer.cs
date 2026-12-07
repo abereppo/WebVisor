@@ -197,13 +197,7 @@ public sealed partial class Explorer : Window
         partialNotice = null;
         locationSelector = null;
         cancelReading = null;
-        renderedTheme = EffectiveTheme();
-        renderedMotion = CanMove;
-        Palette(renderedTheme);
-        PublishPalette();
-        Background = background;
-        explorerSurface.Background = background;
-        Foreground = foreground;
+        ApplyPalette();
         var shell = new DockPanel();
         var menuBar = WindowFrame.Bar(this, background, topBarInk ?? foreground, NavigatorBar(), resizable: true, showTitle: false);
         DockPanel.SetDock(menuBar, Dock.Top);
