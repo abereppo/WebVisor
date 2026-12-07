@@ -70,6 +70,14 @@ internal static partial class Program
                 "O carregamento mantém o tamanho, tema inicial e janela enquanto a leitura avança");
             Require(store.Load().Configured && store.Load().Drives.SequenceEqual([source]),
                 "O primeiro aceite autoriza e salva somente o disco oferecido");
+            var graph = (Canvas)loading.FindName("LoadingGraph");
+            var bar = (ProgressBar)loading.FindName("Activity");
+            var counts = (TextBlock)loading.FindName("Counts");
+            Require(graph.Children.OfType<System.Windows.Shapes.Ellipse>().Count() == 4 &&
+                graph.Children.OfType<System.Windows.Shapes.Line>().Count() == 3 && bar.IsIndeterminate &&
+                graph.TranslatePoint(new Point(), loading).Y < bar.TranslatePoint(new Point(), loading).Y &&
+                bar.TranslatePoint(new Point(), loading).Y < counts.TranslatePoint(new Point(), loading).Y,
+                "A mini-teia, a barra e a contagem seguem a ordem do layout");
             Console.WriteLine("PASS INIT-01");
             Console.WriteLine("PASS INIT-02");
             Capture(explorer, args, "inicializacao");
